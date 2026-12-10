@@ -289,6 +289,18 @@
   .viewer-info .desc { white-space: pre-wrap; margin-top: 4px; color: var(--text); }
   .thumb.open, .lc-img img { cursor: zoom-in; }
 
+  /* Word に入る位置図を、作る前に見る窓 */
+  .mp-overlay { position: fixed; inset: 0; z-index: 3500; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .mp-box { background: var(--panel); color: var(--text); border-radius: 10px; width: min(1100px, 100%); max-height: 100%; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 10px 34px rgba(0,0,0,.4); }
+  .mp-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .mp-head b { flex: 1; }
+  .mp-note { white-space: pre-wrap; font-size: 13px; padding: 10px 14px 0; }
+  .mp-body { overflow: auto; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 16px; }
+  .mp-page { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 12px; }
+  .mp-page img { max-width: 100%; max-height: 68vh; display: block; margin: 0 auto; border: 1px solid #bbb; }
+  .mp-cap { color: #222; font-size: 13px; text-align: center; margin-top: 6px; }
+  .mp-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--line); }
+
   /* 写真台帳 */
   #ledgerList { display: flex; flex-direction: column; gap: 10px; }
   .lc { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 14px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
@@ -409,6 +421,7 @@
           <button class="tool-tab" data-tool="bg">背景図<span class="badge" id="badgeBg"></span></button>
           <button class="tool-tab" data-tool="help" title="使い方">？</button>
         </span>
+        <button class="map-preview" title="Word に入る全体図・分割図を、Word を作る前に見ます">Word の図を見る</button>
         <button id="mapPng" title="位置図を画像（PNG）で保存します">画像で保存</button>
       </div>
       <div id="qmapBox" class="tool-box hidden">
@@ -539,6 +552,7 @@
       </details>
       <div class="row-btns" style="margin:0 0 12px">
         <button class="primary" id="makeDocx" disabled>Word ファイルを作る</button>
+        <button class="map-preview" title="Word に入る全体図・分割図を、Word を作る前に見ます">位置図を見る</button>
         <span class="docx-layout">
           <label class="inline" title="1 ページ目に、写真位置図（平面図）を入れるか。紙の大きさと向きも選べます">平面図 <select id="docxMap"><option value="on">あり</option><option value="off">なし</option></select><select id="docxMapPaper" class="map-paper"><option value="A3L">A3 横</option><option value="A3P">A3 縦</option><option value="A4L">A4 横</option><option value="A4P">A4 縦</option></select></label>
           <label class="inline" title="分割図を描いていないとき、全体図だけでは矢印と番号が詰まって見にくい（または全体図の外に写真がある）ときだけ、分割図を自動で作って全体図のあとに入れます。見やすいときは全体図だけ入れます。分割図を描いてあるときは、描いた分割図を入れます">分割図 <select id="docxAutoSheet"><option value="auto">必要なときだけ自動で作る</option><option value="off">描いたものだけ</option></select></label>
@@ -587,6 +601,14 @@
     </div>
   </section>
 </main>
+<div id="mapPreview" class="mp-overlay hidden" role="dialog" aria-label="Word に入る位置図">
+  <div class="mp-box">
+    <div class="mp-head"><b id="mpTitle">Word に入る位置図</b><button id="mpClose" title="閉じる（Esc キー）">✕</button></div>
+    <div id="mpNote" class="mp-note"></div>
+    <div id="mpBody" class="mp-body"></div>
+    <div class="mp-foot"><button id="mpMake" class="primary">この図で Word ファイルを作る</button><button id="mpClose2">閉じる</button></div>
+  </div>
+</div>
 <div id="viewer" class="viewer hidden" role="dialog" aria-label="写真">
   <div class="viewer-head" title="ここをドラッグすると窓を動かせます">
     <b id="viewerTitle"></b>
@@ -1508,9 +1530,12 @@ function bridgeTile(x, y) {
     .catch(() => { bridgeCache.delete(key); return []; }));
   return bridgeCache.get(key);
 }
-// 地図 m に見えている範囲の橋（拡大が足りないときや、範囲が広すぎるときは出さない）
+// 縮尺が 1:10,000 より粗い図では、橋の名前で地図が埋まって読めなくなるので出さない（紙の縮尺で決める）
+const BRIDGE_MAX_SCALE = 12500;
+const bridgeTooFar = m => m.getZoom() < BRIDGE_MIN_ZOOM || mppAt(m.getZoom(), m.getCenter().lat) * m.getSize().x / PAPER_W_M > BRIDGE_MAX_SCALE;
+// 地図 m に見えている範囲の橋（縮尺が粗いときや、範囲が広すぎるときは出さない）
 async function bridgesIn(m) {
-  if (!bridgeOn() || m.getZoom() < BRIDGE_MIN_ZOOM) return [];
+  if (!bridgeOn() || bridgeTooFar(m)) return [];
   const b = m.getBounds().pad(0.05);
   const x0 = Math.floor(mercX(b.getWest(), BRIDGE_Z) / 256), x1 = Math.floor(mercX(b.getEast(), BRIDGE_Z) / 256);
   const y0 = Math.floor(mercY(b.getNorth(), BRIDGE_Z) / 256), y1 = Math.floor(mercY(b.getSouth(), BRIDGE_Z) / 256);
@@ -1573,7 +1598,7 @@ function attachBridges(m, f = 1) {
       }
       g.addLayer(tm);
     }
-    if (edit) $('bridgeHint').textContent = bridgeOn() && map.getZoom() < BRIDGE_MIN_ZOOM ? '（拡大すると出ます）' : '';
+    if (edit) $('bridgeHint').textContent = bridgeOn() && bridgeTooFar(map) ? '（縮尺 1:10,000 より詳しくすると出ます）' : '';
   };
   m.on('moveend', update);
   update();
@@ -2421,24 +2446,30 @@ $('sheetClear').onclick = () => {
   refreshSheets();
   scheduleSave();
 };
-// 写真のある範囲に、縮尺 S の枠を格子状に並べる（隣の図と 1 割ずつ重なるように、枠の 8 割の間隔で並べる）
+// 写真のある範囲に、縮尺 S の分割図を並べる。写真を格子（図の横 8 割・縦 7 割の大きさ）に分けて、
+// 格子ごとに、その中の写真がまん中に来るように図を置く（図のふちで写真や番号が切れないように。
+// 下には縮尺と出典が出るので、写真を少し上に寄せる）
 function autoSheetRects(S) {
   const pts = byNumber().filter(p => p.lat != null);
   if (!pts.length) return [];
   const lat0 = pts.reduce((a, p) => a + p.lat, 0) / pts.length, lon0 = pts.reduce((a, p) => a + p.lon, 0) / pts.length;
   const kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110574;
   const xy = pts.map(p => [(p.lon - lon0) * kx, (p.lat - lat0) * ky]);
-  const sx = PAPER_W_M * S * 0.8, sy = PAPER_H_M * S * 0.8;
+  const W = PAPER_W_M * S, H = PAPER_H_M * S, sx = W * 0.8, sy = H * 0.7;
   const xs = xy.map(v => v[0]), ys = xy.map(v => v[1]);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
   const nx = Math.max(1, Math.ceil((maxX - minX) / sx - 1e-9)), ny = Math.max(1, Math.ceil((maxY - minY) / sy - 1e-9));
   const x0 = (minX + maxX) / 2 - nx * sx / 2, yTop = (minY + maxY) / 2 + ny * sy / 2;
-  const used = new Set();
-  for (const [x, y] of xy) used.add(Math.min(ny - 1, Math.floor((yTop - y) / sy)) * nx + Math.min(nx - 1, Math.floor((x - x0) / sx)));
-  return [...used].sort((a, b) => a - b).map(cell => {
-    const r = Math.floor(cell / nx), c = cell % nx;
-    const lat = lat0 + (yTop - (r + 0.5) * sy) / ky, lon = lon0 + (x0 + (c + 0.5) * sx) / kx;
-    const b = sheetBounds({ center: [lat, lon], S });
+  const cells = new Map();
+  for (const [x, y] of xy) {
+    const cell = Math.min(ny - 1, Math.floor((yTop - y) / sy)) * nx + Math.min(nx - 1, Math.floor((x - x0) / sx));
+    if (!cells.has(cell)) cells.set(cell, []);
+    cells.get(cell).push([x, y]);
+  }
+  return [...cells.keys()].sort((a, b) => a - b).map(cell => {
+    const c = cells.get(cell), cxs = c.map(v => v[0]), cys = c.map(v => v[1]);
+    const cx = (Math.min(...cxs) + Math.max(...cxs)) / 2, cy = (Math.min(...cys) + Math.max(...cys)) / 2 - H * 0.04;
+    const b = sheetBounds({ center: [lat0 + cy / ky, lon0 + cx / kx], S });
     return { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() };
   });
 }
@@ -6326,26 +6357,29 @@ function autoDocxSheets() {
 function fitOverallForDocx() {
   const pts = byNumber().filter(p => p.lat != null);
   if (!pts.length) return '';
-  const size = map.getSize(), M = Math.min(60, size.x * 0.06, size.y * 0.06);
-  const inside = pts.every(p => { const q = map.latLngToContainerPoint([p.lat, p.lon]); return q.x >= M && q.y >= M && q.x <= size.x - M && q.y <= size.y - M; });
+  // 下には縮尺・スケールバーと出典が出るので、下は広めにあける
+  const size = map.getSize(), M = Math.min(60, size.x * 0.06, size.y * 0.06), MB = M + Math.min(50, size.y * 0.08);
+  const inside = pts.every(p => { const q = map.latLngToContainerPoint([p.lat, p.lon]); return q.x >= M && q.y >= M && q.x <= size.x - M && q.y <= size.y - MB; });
   if (inside) return '';
   const b = L.latLngBounds(pts.map(p => [p.lat, p.lon])), c = b.getCenter(), S = scaleAll();
   if (!S) {
-    map.fitBounds(b, { padding: [M, M], maxZoom: 18, animate: false });
+    map.fitBounds(b, { paddingTopLeft: [M, M], paddingBottomRight: [M, MB], maxZoom: 18, animate: false });
     return '全体図に写真が全部入るように、全体図の表示を合わせました。';
   }
   const wm = map.distance([c.lat, b.getWest()], [c.lat, b.getEast()]), hm = map.distance([b.getSouth(), c.lng], [b.getNorth(), c.lng]);
-  const need = Math.max(wm / (PAPER_W_M * (size.x - 2 * M) / size.x), hm / (PAPER_H_M * (size.y - 2 * M) / size.y));
+  const need = Math.max(wm / (PAPER_W_M * (size.x - 2 * M) / size.x), hm / (PAPER_H_M * (size.y - M - MB) / size.y));
   const S2 = need > S ? (SCALES.find(x => x >= need) || SCALES[SCALES.length - 1]) : S;
   $('scaleAll').value = String(S2);
   map.setView(c, zoomForScale(S2, c.lat), { animate: false });
+  map.panBy([0, (MB - M) / 2], { animate: false }); // 写真のまん中を、上下のあきの真ん中に
   return S2 !== S ? `全体図の縮尺 ${fmtScale(S)} では写真が全部入らないので、Word の全体図だけ ${fmtScale(S2)} にしました。`
     : '全体図に写真が全部入るように、全体図の表示を写真のまん中に合わせました。';
 }
 // 平面図のページ（全体図と分割図）を作る
 let mapNote = ''; // 自動で分割図を作ったかどうかのお知らせ
-async function makeMapPages(progress) {
-  const asShapes = $('docxMarks').value === 'shape';
+async function makeMapPages(progress, opts = {}) {
+  // 見るだけのとき（opts.preview）は、矢印と番号も図に描き込む
+  const asShapes = !opts.preview && $('docxMarks').value === 'shape';
   const startIdx = sheetIdx, pages = [];
   let auto = null, fitNote = '';
   rendering = true;
@@ -6489,6 +6523,59 @@ $('makeDocx').onclick = async () => {
   } catch (e) { showMsg('docxMsg', 'Word ファイルを作れませんでした。\n' + e.message, 'err'); }
   finally { $('makeDocx').disabled = false; }
 };
+
+/* ----- Word に入る位置図（全体図・分割図）を、作る前に見る ----- */
+let previewUrls = [], previewing = false;
+function closeMapPreview() {
+  if (previewing) return;
+  $('mapPreview').classList.add('hidden');
+  $('mpBody').innerHTML = '';
+  previewUrls.forEach(u => URL.revokeObjectURL(u));
+  previewUrls = [];
+}
+async function showMapPreview() {
+  if (!map || !photos.length || previewing) return;
+  $('mapPreview').classList.remove('hidden');
+  $('mpBody').innerHTML = '';
+  $('mpTitle').textContent = 'Word に入る位置図';
+  if (!docxWithMap()) {
+    $('mpNote').textContent = '③ の「平面図」が「なし」なので、Word に位置図は入りません。';
+    $('mpMake').disabled = !dir;
+    return;
+  }
+  previewing = true;
+  $('mpMake').disabled = true;
+  document.querySelectorAll('.map-preview').forEach(b => b.disabled = true);
+  $('makeDocx').disabled = true;
+  try {
+    const pages = await makeMapPages(t => { $('mpNote').textContent = t; }, { preview: true });
+    $('mpTitle').textContent = `Word に入る位置図（${planPaper().name}・${pages.length} 枚）`;
+    for (const pg of pages) {
+      const url = URL.createObjectURL(pg.img.blob);
+      previewUrls.push(url);
+      const div = document.createElement('div');
+      div.className = 'mp-page';
+      div.innerHTML = `<img alt="" src="${url}"><div class="mp-cap">${esc(pg.caption)}</div>`;
+      $('mpBody').appendChild(div);
+    }
+    // お知らせは「〜しました」で書いてあるので、見るだけのときは「〜します」にする
+    const notes = [mapNote.trim().replace(/ました/g, 'ます') || (pages.length > 1 ? '全体図と分割図が、この順番で Word に入ります。' : '全体図が Word に入ります。')];
+    if ($('docxMarks').value === 'shape') notes.push('矢印と番号は、Word では動かせる図形として、図と同じ位置に入ります。');
+    $('mpNote').textContent = notes.join('\n');
+  } catch (e) {
+    $('mpNote').textContent = '位置図を作れませんでした。\n' + e.message;
+  } finally {
+    previewing = false;
+    $('mpMake').disabled = !dir;
+    document.querySelectorAll('.map-preview').forEach(b => b.disabled = false);
+    $('makeDocx').disabled = !dir || !photos.length;
+  }
+}
+document.querySelectorAll('.map-preview').forEach(b => b.onclick = showMapPreview);
+$('mpClose').onclick = $('mpClose2').onclick = closeMapPreview;
+$('mapPreview').addEventListener('click', e => { if (e.target === $('mapPreview')) closeMapPreview(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('mapPreview').classList.contains('hidden')) closeMapPreview(); });
+$('mpMake').onclick = () => { closeMapPreview(); document.querySelector('[data-tab=ledger]').click(); $('makeDocx').click(); };
 
 /* ===== 画面の切り替えと起動 ===== */
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
