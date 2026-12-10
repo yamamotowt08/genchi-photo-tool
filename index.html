@@ -165,6 +165,8 @@ if (typeof exports === 'object' && typeof module === 'object') {
   .map-tools { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; margin-bottom: 10px; }
   .map-tools label { min-width: 140px; }
   .map-tools label.color { min-width: 0; }
+  .qmap-in { flex: 1 1 22em; }
+  .qmap-in input { width: 100%; }
   .map-tools input[type=color] { display: block; width: 56px; height: 34px; margin-top: 4px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; }
   .map-layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; align-items: start; }
   .map-ovl { position: absolute; z-index: 1000; cursor: move; touch-action: none; user-select: none; }
@@ -462,7 +464,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
   <section class="tab off" id="tab-map">
     <div class="panel">
       <div class="map-tools main-tools">
-        <label class="inline">地図 <select id="mapLayer"><option value="std">標準地図</option><option value="pale">淡色地図</option><option value="photo">写真</option><option value="fgd">基盤地図情報</option><optgroup label="背景図"><option value="bg" disabled>背景図だけ</option><option value="bgpale" disabled>背景図＋淡色地図</option><option value="bgstd" disabled>背景図＋標準地図</option><option value="bgphoto" disabled>背景図＋写真</option></optgroup></select></label>
+        <label class="inline">地図 <select id="mapLayer"><option value="std">標準地図</option><option value="pale">淡色地図</option><option value="photo">写真</option><option value="fgd">基盤地図情報</option><option value="qchizu">全国Q地図（URL を貼る）</option><optgroup label="背景図"><option value="bg" disabled>背景図だけ</option><option value="bgpale" disabled>背景図＋淡色地図</option><option value="bgstd" disabled>背景図＋標準地図</option><option value="bgphoto" disabled>背景図＋写真</option></optgroup></select></label>
         <button id="mapFit" title="写真が全部入るように表示します">全体を表示</button>
         <label id="sheetViewWrap" class="hidden inline">表示する図 <select id="sheetView"></select></label>
         <span id="scaleInfo" class="sub"></span>
@@ -475,6 +477,15 @@ if (typeof exports === 'object' && typeof module === 'object') {
           <button class="tool-tab" data-tool="help" title="使い方">？</button>
         </span>
         <button id="mapPng" title="位置図を画像（PNG）で保存します">画像で保存</button>
+      </div>
+      <div id="qmapBox" class="tool-box hidden">
+        <p class="note">たとえば：<a href="https://qchizu.jp/maps/" target="_blank" rel="noopener">全国Q地図</a>で使いたい地図（森林基本図・県の航空写真など）の「i」ボタンを押し、出てくる地図の URL（…/{z}/{x}/{y}.webp など）と出典を、下に貼って「この地図を使う」を押します。その地図がない場所には、国土地理院の淡色地図が出ます。</p>
+        <div class="map-tools">
+          <label class="qmap-in">地図の URL<input type="text" id="qmapUrl" spellcheck="false" placeholder="https://mapdata.qchizu.jp/…/{z}/{x}/{y}.webp"></label>
+          <label class="qmap-in">出典（i ボタンに出るもの）<input type="text" id="qmapCredit" placeholder="例：Q地図タイル（測量法に基づく国土地理院長承認（使用）…）"></label>
+          <button id="qmapUse" class="primary">この地図を使う</button>
+        </div>
+        <div id="qmapMsg" class="msg"></div>
       </div>
       <div class="tool-box hidden" data-box="look">
         <div class="map-tools">
@@ -657,6 +668,8 @@ const LAYERS = {
   photo: { name: '写真', url: 'https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg' },
   // 基盤地図情報（基本項目）は画像の地図がないので、国土地理院が試験配信しているベクトルタイルをこのツールで描く
   fgd: { name: '基盤地図情報', vector: true, credit: '出典：国土地理院 基盤地図情報（ベクトルタイル提供実験）' },
+  // 全国Q地図など、使う人が URL を貼った地図（下に淡色地図を出す）。URL はツールに入れず、貼ったものを使う
+  qchizu: { name: '全国Q地図', q: true },
   // 読み込んだ CAD の図面（DXF）を背景にする。under は下に薄く出す地理院タイル
   bg: { name: '背景図', bg: true },
   bgpale: { name: '背景図＋淡色地図', bg: true, under: 'pale' },
@@ -666,6 +679,7 @@ const LAYERS = {
 const creditOf = key => {
   const ly = LAYERS[key];
   if (ly.bg) return ly.under ? `出典：国土地理院 地理院タイル（${LAYERS[ly.under].name}）` : '';
+  if (ly.q) return qmapCredit();
   return ly.credit || `出典：国土地理院 地理院タイル（${ly.name}）`;
 };
 const GSI_MAX_ZOOM = 18;
@@ -1714,6 +1728,92 @@ async function fgdInView() {
   return (await Promise.all(jobs)).flat();
 }
 
+/* ----- 全国Q地図など、URL を貼った地図 ----- */
+let qmap = null; // { url（{z}/{x}/{y} 入り）, credit, tile（256 か 512）, minz, maxz }
+const QMAP_PALE = '国土地理院 地理院タイル（淡色地図）';
+const isQchizu = u => /qchizu/i.test(u || '');
+const qOff = () => (qmap && qmap.tile === 512 ? 1 : 0);
+const tileSrc = (url, z, x, y) => url.replace('{z}', z).replace('{x}', x).replace('{-y}', Math.pow(2, z) - 1 - y).replace('{y}', y);
+// 出典。Q地図の地図は「Q地図」の名前が入るようにする（Q地図の利用のきまり）。下の淡色地図の出典も付ける
+function qmapCredit() {
+  if (!qmap) return `出典：${QMAP_PALE}`;
+  let c = (qmap.credit || '').trim().replace(/^出典\s*[:：]\s*/, '');
+  if (isQchizu(qmap.url) && !/Q地図/.test(c)) c = c ? `Q地図タイル（${c}）` : 'Q地図タイル';
+  return `出典：${c ? c + '、' : ''}${QMAP_PALE}`;
+}
+function showQmapBox() {
+  const on = !!LAYERS[$('mapLayer').value].q;
+  $('qmapBox').classList.toggle('hidden', !on);
+  if (on && qmap && document.activeElement !== $('qmapUrl')) { $('qmapUrl').value = qmap.url; $('qmapCredit').value = qmap.credit || ''; }
+  if (on && !qmap && !$('qmapMsg').textContent) qmapMsg('地図の URL を貼ってください。貼るまでは淡色地図が出ます。');
+}
+function qmapMsg(text, cls) { $('qmapMsg').textContent = text; $('qmapMsg').className = 'msg' + (cls ? ' ' + cls : ''); }
+const htmlText = h => new DOMParser().parseFromString(String(h || ''), 'text/html').body.textContent.trim();
+// 地図のまん中のタイルが読めるか（読めたら画像の大きさを返す）
+async function probeTile(url, z) {
+  const c = map.getCenter(), n = Math.pow(2, z);
+  const x = Math.floor((c.lng + 180) / 360 * n);
+  const y = Math.floor((1 - Math.log(Math.tan(c.lat * Math.PI / 180) + 1 / Math.cos(c.lat * Math.PI / 180)) / Math.PI) / 2 * n);
+  const img = await loadImg(tileSrc(url, z, x, y), true);
+  return img ? img.naturalWidth : 0;
+}
+// 貼った URL から、地図の URL・タイルの大きさ・拡大率の範囲・出典を調べる。
+// TileJSON（…tilejson）を貼ったときや、Q地図の URL で TileJSON があるときは、そこから読む
+async function resolveQmap(raw) {
+  const TAIL = /\/\{z\}\/\{x\}\/\{-?y\}\.\w+(\?.*)?$/;
+  const isJson = /\.(tile)?json(\?|$)/i.test(raw);
+  const tj = isJson ? raw : isQchizu(raw) && TAIL.test(raw) ? raw.replace(TAIL, '.tilejson') : null;
+  let info = null;
+  if (tj) { try { const r = await fetch(tj); if (r.ok) info = await r.json(); } catch (e) { info = null; } }
+  let url = raw;
+  if (isJson) {
+    if (!info || !info.tiles || !info.tiles[0]) throw new Error('この URL から地図を読めませんでした。i ボタンに出る「…/{z}/{x}/{y}.webp」のような URL を貼ってください。');
+    url = info.tiles[0];
+  }
+  if (!/\{z\}/.test(url) || !/\{x\}/.test(url) || !/\{-?y\}/.test(url)) throw new Error('URL に {z}・{x}・{y} が入っていません。i ボタンに出る地図の URL（…/{z}/{x}/{y}.webp など）をそのまま貼ってください。');
+  const q = { url, credit: info && info.attribution ? htmlText(info.attribution) : '', tile: info && info.tileSize === 512 ? 512 : 256,
+    minz: info && Number.isFinite(info.minzoom) ? info.minzoom : 0, maxz: info && Number.isFinite(info.maxzoom) ? info.maxzoom : 18, here: true };
+  if (!info) {
+    // TileJSON がないときは、今表示している場所のタイルを読んで、いちばん細かい拡大率とタイルの大きさを調べる
+    q.here = false;
+    for (let z = 19; z >= 10; z--) {
+      const w = await probeTile(url, z);
+      if (w) { q.maxz = z; q.tile = w >= 500 ? 512 : 256; q.here = true; break; }
+    }
+  } else {
+    const zq = Math.max(q.minz, Math.min(q.maxz, Math.round(map.getZoom()) - (q.tile === 512 ? 1 : 0)));
+    q.here = !!(await probeTile(url, zq));
+  }
+  return q;
+}
+async function useQmap() {
+  const raw = $('qmapUrl').value.trim();
+  if (!raw) return qmapMsg('地図の URL を貼ってください。', 'warn');
+  if (!/^https:\/\//i.test(raw)) return qmapMsg('「https://」で始まる URL を貼ってください。', 'warn');
+  $('qmapUse').disabled = true;
+  qmapMsg('地図を確かめています…');
+  try {
+    const q = await resolveQmap(raw);
+    q.credit = $('qmapCredit').value.trim() || q.credit;
+    const here = q.here;
+    delete q.here;
+    qmap = q;
+    $('qmapUrl').value = q.url;
+    $('qmapCredit').value = q.credit;
+    $('mapLayer').value = 'qchizu';
+    setLayer('qchizu');
+    scheduleSave();
+    const notes = [`地図を変えました（出典：${qmapCredit().replace(/^出典：/, '')}）。`];
+    if (!q.credit) notes.push('出典が空です。i ボタンに出る出典を「出典」に貼ってください（位置図の右下に入ります）。');
+    if (!here) notes.push('今表示している場所には、この地図がないようです（その場所は淡色地図だけになります）。地図の範囲か URL を確かめてください。');
+    qmapMsg(notes.join('\n'), notes.length > 1 ? 'warn' : 'ok');
+  } catch (e) { qmapMsg(e.message, 'err'); }
+  finally { $('qmapUse').disabled = false; }
+}
+$('qmapUse').onclick = useQmap;
+$('qmapUrl').addEventListener('keydown', e => { if (e.key === 'Enter') useQmap(); });
+$('qmapCredit').addEventListener('change', () => { if (!qmap) return; qmap.credit = $('qmapCredit').value.trim(); setLayer('qchizu'); scheduleSave(); });
+
 function makeBaseLayer(key) {
   if (LAYERS[key].bg) {
     // 背景図：下に地理院タイルを薄く出し、その上に図面を描く
@@ -1727,6 +1827,18 @@ function makeBaseLayer(key) {
     g.addLayer(g.bg);
     return g;
   }
+  if (LAYERS[key].q) {
+    // 貼った地図：下に淡色地図、その上に貼った地図
+    const g = L.layerGroup();
+    g.addLayer(L.tileLayer(LAYERS.pale.url, { maxNativeZoom: GSI_MAX_ZOOM, maxZoom: 20, crossOrigin: 'anonymous', zIndex: 1,
+      attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>' }));
+    if (qmap) {
+      const off = qOff();
+      g.addLayer(L.tileLayer(qmap.url, { tileSize: qmap.tile, zoomOffset: -off, minNativeZoom: qmap.minz + off, maxNativeZoom: qmap.maxz + off,
+        maxZoom: 20, crossOrigin: 'anonymous', zIndex: 2, attribution: esc(qmapCredit().replace(/^出典：/, '').replace(/、国土地理院 地理院タイル（淡色地図）$/, '')) }));
+    }
+    return g;
+  }
   if (LAYERS[key].vector) return new FgdLayer({ maxZoom: 20, attribution: '<a href="https://maps.gsi.go.jp/development/vt_expt.html" target="_blank" rel="noopener">基盤地図情報（国土地理院）</a>' });
   return L.tileLayer(LAYERS[key].url, {
     maxNativeZoom: GSI_MAX_ZOOM, maxZoom: 20, crossOrigin: 'anonymous',
@@ -1737,6 +1849,7 @@ function setLayer(key) {
   if (!map) return;
   if (baseLayer) map.removeLayer(baseLayer);
   baseLayer = makeBaseLayer(key).addTo(map);
+  showQmapBox();
   updateFgdLabels();
   if (typeof scheduleGallery === 'function') scheduleGallery();
 }
@@ -1745,12 +1858,13 @@ function mapState() {
   // 分割図を表示中でも、保存するのは全体図の表示範囲
   const ov = sheetIdx && overallView ? overallView : { center: map.getCenter(), zoom: map.getZoom() };
   const c = L.latLng(ov.center);
-  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
+  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
 }
 function applyMapState() {
   if (!map) return;
   const m = project.map;
   if (m) {
+    qmap = m.qmap || null;
     if (LAYERS[m.layer]) { $('mapLayer').value = m.layer; setLayer(m.layer); }
     if (m.scale) $('mapScale').value = m.scale;
     if (m.labelScale) $('mapLabelScale').value = m.labelScale;
@@ -2220,7 +2334,7 @@ function renderGallery() {
       };
     });
   }
-  const key = $('mapLayer').value, lkey = key + (LAYERS[key].bg ? ':' + bgVer : ''), mainW = map.getSize().x || 1;
+  const key = $('mapLayer').value, lkey = key + (LAYERS[key].bg ? ':' + bgVer : '') + (LAYERS[key].q && qmap ? ':' + qmap.url + ':' + qmap.tile : ''), mainW = map.getSize().x || 1;
   sheets.forEach((sh, i) => {
     const m = minis[i], mm = m.map;
     mm.invalidateSize();
@@ -2615,26 +2729,28 @@ const loadImg = (src, cors) => new Promise(res => {
   img.onerror = () => res(null);
   img.src = src;
 });
-// 地図タイルを画像に描く（画面より 1 段細かい地図を使う）。alpha は濃さ
-async function drawTileImages(ctx, url, size, z, k, alpha) {
-  const zt = Math.min(Math.floor(z) + 1, GSI_MAX_ZOOM);
+// 地図タイルを画像に描く（画面より 1 段細かい地図を使う）。alpha は濃さ。
+// o はタイルの大きさ（256 か 512）と、ある拡大率の範囲（minz〜maxz。指定がなければ地理院タイルと同じ）
+async function drawTileImages(ctx, url, size, z, k, alpha, o = {}) {
+  const T = o.tile || 256, off = Math.log2(T / 256);
+  const zt = Math.max((o.minz ?? 0) + off, Math.min(Math.floor(z) + 1, (o.maxz ?? GSI_MAX_ZOOM) + off)), zq = zt - off;
   const f = Math.pow(2, z - zt);
   const origin = map.project(map.containerPointToLatLng([0, 0]), zt);
   const jobs = [];
-  for (let x = Math.floor(origin.x / 256); x * 256 < origin.x + size.x / f; x++) {
-    for (let y = Math.floor(origin.y / 256); y * 256 < origin.y + size.y / f; y++) {
-      const src = url.replace('{z}', zt).replace('{x}', x).replace('{y}', y);
+  for (let x = Math.floor(origin.x / T); x * T < origin.x + size.x / f; x++) {
+    for (let y = Math.floor(origin.y / T); y * T < origin.y + size.y / f; y++) {
+      const src = tileSrc(url, zq, x, y);
       jobs.push(loadImg(src, true).then(img => ({ img, x, y })));
     }
   }
   const tiles = await Promise.all(jobs);
-  const tp = 256 * f * k;
+  const tp = T * f * k;
   let missing = 0;
   ctx.save();
   ctx.globalAlpha = alpha;
   for (const t of tiles) {
     if (!t.img) { missing++; continue; }
-    const px = Math.floor((t.x * 256 - origin.x) * f * k), py = Math.floor((t.y * 256 - origin.y) * f * k);
+    const px = Math.floor((t.x * T - origin.x) * f * k), py = Math.floor((t.y * T - origin.y) * f * k);
     ctx.drawImage(t.img, px, py, Math.ceil(tp) + 1, Math.ceil(tp) + 1);
   }
   ctx.restore();
@@ -2668,6 +2784,11 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
       const o = map.project(map.containerPointToLatLng([0, 0]), z), b = map.getBounds(), zs = Math.pow(2, z);
       drawBg(ctx, queryBg(mercX(b.getWest(), 0), mercY(b.getNorth(), 0), mercX(b.getEast(), 0), mercY(b.getSouth(), 0)), zs * k, o.x * k, o.y * k, k);
     }
+  } else if (LY.q) {
+    // 貼った地図：下に淡色地図、その上に貼った地図（その地図がない場所は淡色地図だけ）
+    const r = await drawTileImages(ctx, LAYERS.pale.url, size, z, k, 1);
+    if (r.missing === r.total) throw new Error('地図を読み込めませんでした。インターネットにつながっているか確認してください。');
+    if (qmap) await drawTileImages(ctx, qmap.url, size, z, k, 1, qmap);
   } else {
     const r = await drawTileImages(ctx, LY.url, size, z, k, 1);
     if (r.missing === r.total) throw new Error('地図を読み込めませんでした。インターネットにつながっているか確認してください。');
@@ -2733,12 +2854,20 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
   const credit = creditOf($('mapLayer').value);
   if (!credit) return c;
   ctx.font = `${11 * k}px sans-serif`;
-  const tw = ctx.measureText(credit).width;
+  // 長い出典（貼った地図など）は、左下のスケールバーにかからないよう、図の横幅の 6 割で折り返す
+  const maxW = W * 0.6, lines = [];
+  let line = '';
+  for (const ch of credit) {
+    if (line && ctx.measureText(line + ch).width > maxW) { lines.push(line); line = ''; }
+    line += ch;
+  }
+  lines.push(line);
+  const tw = Math.max(...lines.map(t => ctx.measureText(t).width)), lh = 15 * k, bh = lines.length * lh + 7 * k;
   ctx.fillStyle = 'rgba(255,255,255,.85)';
-  ctx.fillRect(W - tw - 16 * k, H - 22 * k, tw + 16 * k, 22 * k);
+  ctx.fillRect(W - tw - 16 * k, H - bh, tw + 16 * k, bh);
   ctx.fillStyle = '#333';
   ctx.textBaseline = 'middle';
-  ctx.fillText(credit, W - tw - 8 * k, H - 11 * k);
+  lines.forEach((t, i) => ctx.fillText(t, W - tw - 8 * k, H - bh + 3.5 * k + lh * (i + 0.5)));
   return c;
 }
 function drawNorth(ctx, x, y, k) {
@@ -5666,7 +5795,10 @@ function applyDocState(st) {
     // 位置図の設定（地図の表示範囲はそのまま）
     const m = st.map;
     if (m && map) {
+      const qChanged = JSON.stringify(m.qmap || null) !== JSON.stringify(qmap);
+      qmap = m.qmap || null;
       if (LAYERS[m.layer] && $('mapLayer').value !== m.layer && (!LAYERS[m.layer].bg || bgDoc)) { $('mapLayer').value = m.layer; setLayer(m.layer); }
+      else if (qChanged && LAYERS[$('mapLayer').value].q) setLayer($('mapLayer').value);
       $('mapScale').value = m.scale; $('mapLabelScale').value = m.labelScale; $('mapArrowGap').value = m.arrowGap || 0; $('mapLeader').checked = m.leader !== false; showArrowGap();
       $('mapArrowColor').value = m.arrowColor; $('mapLabelColor').value = m.labelColor;
       $('docxMarks').value = m.marks;
