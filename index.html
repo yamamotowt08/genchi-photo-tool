@@ -166,6 +166,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
   .map-tools label { min-width: 140px; }
   .map-tools label.color { min-width: 0; }
   .qmap-in { flex: 1 1 22em; }
+  .qmap-steps { margin: 0 0 10px; padding-left: 1.6em; font-size: 13px; line-height: 1.8; }
   .qmap-in input { width: 100%; }
   .map-tools input[type=color] { display: block; width: 56px; height: 34px; margin-top: 4px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; }
   .map-layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; align-items: start; }
@@ -479,10 +480,17 @@ if (typeof exports === 'object' && typeof module === 'object') {
         <button id="mapPng" title="位置図を画像（PNG）で保存します">画像で保存</button>
       </div>
       <div id="qmapBox" class="tool-box hidden">
-        <p class="note">たとえば：<a href="https://qchizu.jp/maps/" target="_blank" rel="noopener">全国Q地図</a>で使いたい地図（森林基本図・県の航空写真など）の「i」ボタンを押し、出てくる地図の URL（…/{z}/{x}/{y}.webp など）と出典を、下に貼って「この地図を使う」を押します。その地図がない場所には、国土地理院の淡色地図が出ます。</p>
+        <ol class="qmap-steps">
+          <li><button id="qmapOpen" class="small">全国Q地図を開く</button>（今見ている場所が開きます）</li>
+          <li>全国Q地図の左の「地図の種類」から、使いたい地図（森林基本図・航空写真・古い地図など）を押します。</li>
+          <li>左下の「選択中の地図」で、その地図の右の <b>i</b>（青い丸）を押します。</li>
+          <li>出てきた窓の「<b>タイル URL</b>」の「コピー」を押し、下の「タイル URL」に貼ります。</li>
+          <li>同じ窓の「<b>出典</b>」の「コピー」を押し、下の「出典」に貼ります。</li>
+          <li>「この地図を使う」を押します。その地図がない場所には、国土地理院の淡色地図が出ます。</li>
+        </ol>
         <div class="map-tools">
-          <label class="qmap-in">地図の URL<input type="text" id="qmapUrl" spellcheck="false" placeholder="https://mapdata.qchizu.jp/…/{z}/{x}/{y}.webp"></label>
-          <label class="qmap-in">出典（i ボタンに出るもの）<input type="text" id="qmapCredit" placeholder="例：Q地図タイル（測量法に基づく国土地理院長承認（使用）…）"></label>
+          <label class="qmap-in">タイル URL<input type="text" id="qmapUrl" spellcheck="false" placeholder="たとえば https://mapdata.qchizu.jp/t13001/01/{z}/{x}/{y}.png"></label>
+          <label class="qmap-in">出典<input type="text" id="qmapCredit" placeholder="たとえば Q地図タイル(測量法に基づく東京都知事承認(複製)…)"></label>
           <button id="qmapUse" class="primary">この地図を使う</button>
         </div>
         <div id="qmapMsg" class="msg"></div>
@@ -1745,7 +1753,7 @@ function showQmapBox() {
   const on = !!LAYERS[$('mapLayer').value].q;
   $('qmapBox').classList.toggle('hidden', !on);
   if (on && qmap && document.activeElement !== $('qmapUrl')) { $('qmapUrl').value = qmap.url; $('qmapCredit').value = qmap.credit || ''; }
-  if (on && !qmap && !$('qmapMsg').textContent) qmapMsg('地図の URL を貼ってください。貼るまでは淡色地図が出ます。');
+  if (on && !qmap && !$('qmapMsg').textContent) qmapMsg('上の手順で、タイル URL と出典を貼ってください。貼るまでは淡色地図が出ます。');
 }
 function qmapMsg(text, cls) { $('qmapMsg').textContent = text; $('qmapMsg').className = 'msg' + (cls ? ' ' + cls : ''); }
 const htmlText = h => new DOMParser().parseFromString(String(h || ''), 'text/html').body.textContent.trim();
@@ -1767,10 +1775,10 @@ async function resolveQmap(raw) {
   if (tj) { try { const r = await fetch(tj); if (r.ok) info = await r.json(); } catch (e) { info = null; } }
   let url = raw;
   if (isJson) {
-    if (!info || !info.tiles || !info.tiles[0]) throw new Error('この URL から地図を読めませんでした。i ボタンに出る「…/{z}/{x}/{y}.webp」のような URL を貼ってください。');
+    if (!info || !info.tiles || !info.tiles[0]) throw new Error('この URL から地図を読めませんでした。i の窓の「タイル URL」の「コピー」を押して貼ってください。');
     url = info.tiles[0];
   }
-  if (!/\{z\}/.test(url) || !/\{x\}/.test(url) || !/\{-?y\}/.test(url)) throw new Error('URL に {z}・{x}・{y} が入っていません。i ボタンに出る地図の URL（…/{z}/{x}/{y}.webp など）をそのまま貼ってください。');
+  if (!/\{z\}/.test(url) || !/\{x\}/.test(url) || !/\{-?y\}/.test(url)) throw new Error('URL に {z}・{x}・{y} が入っていません。i の窓の「タイル URL」の「コピー」を押して、そのまま貼ってください。');
   const q = { url, credit: info && info.attribution ? htmlText(info.attribution) : '', tile: info && info.tileSize === 512 ? 512 : 256,
     minz: info && Number.isFinite(info.minzoom) ? info.minzoom : 0, maxz: info && Number.isFinite(info.maxzoom) ? info.maxzoom : 18, here: true };
   if (!info) {
@@ -1787,8 +1795,12 @@ async function resolveQmap(raw) {
   return q;
 }
 async function useQmap() {
+  // URL と出典を逆の欄に貼ったときは入れかえる
+  if (!/^https?:\/\//i.test($('qmapUrl').value.trim()) && /^https?:\/\//i.test($('qmapCredit').value.trim())) {
+    [$('qmapUrl').value, $('qmapCredit').value] = [$('qmapCredit').value, $('qmapUrl').value];
+  }
   const raw = $('qmapUrl').value.trim();
-  if (!raw) return qmapMsg('地図の URL を貼ってください。', 'warn');
+  if (!raw) return qmapMsg('タイル URL を貼ってください（i の窓の「タイル URL」の「コピー」を押して貼ります）。', 'warn');
   if (!/^https:\/\//i.test(raw)) return qmapMsg('「https://」で始まる URL を貼ってください。', 'warn');
   $('qmapUse').disabled = true;
   qmapMsg('地図を確かめています…');
@@ -1804,13 +1816,18 @@ async function useQmap() {
     setLayer('qchizu');
     scheduleSave();
     const notes = [`地図を変えました（出典：${qmapCredit().replace(/^出典：/, '')}）。`];
-    if (!q.credit) notes.push('出典が空です。i ボタンに出る出典を「出典」に貼ってください（位置図の右下に入ります）。');
+    if (!q.credit) notes.push('出典が空です。i の窓の「出典」の「コピー」を押して、「出典」に貼ってください（位置図の右下に入ります）。');
     if (!here) notes.push('今表示している場所には、この地図がないようです（その場所は淡色地図だけになります）。地図の範囲か URL を確かめてください。');
     qmapMsg(notes.join('\n'), notes.length > 1 ? 'warn' : 'ok');
   } catch (e) { qmapMsg(e.message, 'err'); }
   finally { $('qmapUse').disabled = false; }
 }
 $('qmapUse').onclick = useQmap;
+// 全国Q地図を、今見ている場所で開く（アプリでは、いつものブラウザで開く）
+$('qmapOpen').onclick = () => {
+  const c = map.getCenter();
+  window.open(`https://qchizu.jp/maps/#${Math.round(map.getZoom())}/${c.lat.toFixed(6)}/${c.lng.toFixed(6)}/&base=pale&ls=pale&disp=1&d=m`, '_blank', 'noopener');
+};
 $('qmapUrl').addEventListener('keydown', e => { if (e.key === 'Enter') useQmap(); });
 $('qmapCredit').addEventListener('change', () => { if (!qmap) return; qmap.credit = $('qmapCredit').value.trim(); setLayer('qchizu'); scheduleSave(); });
 
