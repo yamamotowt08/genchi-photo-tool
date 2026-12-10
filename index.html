@@ -166,10 +166,13 @@ if (typeof exports === 'object' && typeof module === 'object') {
   .map-tools label { min-width: 140px; }
   .map-tools label.color { min-width: 0; }
   .qmap-in { flex: 1 1 22em; }
-  .bridge-label { pointer-events: none !important; white-space: nowrap; }
-  .bridge-label .bd { position: absolute; left: 0; top: 0; width: 7px; height: 7px; border-radius: 50%; background: #c8102e; box-shadow: 0 0 0 1.2px #fff; }
-  .bridge-label .bt { position: absolute; left: 10px; top: -6px; font: bold 12px/1.2 "Noto Sans CJK JP", "Yu Gothic", "Meiryo", sans-serif; color: #8b1530;
+  .bridge-label { pointer-events: none !important; }
+  .bridge-label .bd { position: absolute; left: 0; top: 0; width: 7px; height: 7px; border-radius: 50%; background: #c8102e; box-shadow: 0 0 0 1.2px #fff; transform: translate(-50%, -50%); }
+  .bridge-text { pointer-events: none; }
+  .bridge-text .bt { position: absolute; left: 0; top: 0; white-space: nowrap; transform-origin: 0 50%; font: bold 12px/14px "Noto Sans CJK JP", "Yu Gothic", "Meiryo", sans-serif; color: #8b1530;
     text-shadow: -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 1px 1px 0 #fff, 0 0 3px #fff; }
+  .bridge-text.movable .bt { pointer-events: auto; cursor: grab; }
+  .leaflet-dragging .bridge-text.movable .bt { cursor: grabbing; }
   .qmap-url { margin-top: 8px; font-size: 13px; }
   .qmap-url summary { cursor: pointer; color: var(--muted); }
   .qmap-steps { margin: 8px 0 10px; padding-left: 1.6em; font-size: 13px; line-height: 1.8; }
@@ -473,6 +476,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
       <div class="map-tools main-tools">
         <label class="inline">地図 <select id="mapLayer"><option value="std">標準地図</option><option value="pale">淡色地図</option><option value="photo">写真</option><option value="fgd">基盤地図情報</option><option value="qchizu">全国Q地図</option><optgroup label="背景図"><option value="bg" disabled>背景図だけ</option><option value="bgpale" disabled>背景図＋淡色地図</option><option value="bgstd" disabled>背景図＋標準地図</option><option value="bgphoto" disabled>背景図＋写真</option></optgroup></select></label>
         <label class="inline" title="全国Q地図の「全国橋梁マップ（2018年度）」の橋の名前と読みを、地図に重ねます（画像・Word にも入ります）。地図を拡大したとき（縮尺 1:10,000 くらいより詳しいとき）に出ます"><input type="checkbox" id="mapBridges">橋の名前<span id="bridgeHint" class="sub"></span></label>
+        <button id="bridgeReset" class="small hidden" title="動かした橋の名前を、全部、点の右の最初の位置に戻します">橋の名前を戻す</button>
         <button id="mapFit" title="写真が全部入るように表示します">全体を表示</button>
         <label id="sheetViewWrap" class="hidden inline">表示する図 <select id="sheetView"></select></label>
         <span id="scaleInfo" class="sub"></span>
@@ -1594,38 +1598,89 @@ async function bridgesIn(m) {
   for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) jobs.push(bridgeTile(x, y));
   return (await Promise.all(jobs)).flat().filter(br => b.contains([br.lat, br.lon]));
 }
-// 地図 m に橋の名前を出す（f は字の大きさの倍率。分割図の小さい図で使う）
+// 橋の名前は、ドラッグで動かせる。動かした位置は、点からのずれ（画面の px）で覚える
+let bridgeOffsets = {};
+const BRIDGE_COLOR = '#8b1530', BRIDGE_DEF = { dx: 10, dy: 1 }, BRIDGE_FONT = 12, BRIDGE_LH = 14;
+const bridgeKey = br => `${br.lat.toFixed(6)},${br.lon.toFixed(6)}`;
+const bridgeOff = br => bridgeOffsets[bridgeKey(br)] || BRIDGE_DEF;
+const bridgeFont = px => `bold ${px}px "Noto Sans CJK JP", "Yu Gothic", "Meiryo", sans-serif`;
+let bridgeMeasure = null;
+function bridgeTextW(t) {
+  if (!bridgeMeasure) bridgeMeasure = document.createElement('canvas').getContext('2d');
+  bridgeMeasure.font = bridgeFont(BRIDGE_FONT);
+  return bridgeMeasure.measureText(t).width;
+}
+// 名前を点から離したときの引き出し線（点のふちから、名前の枠のいちばん近いところまで）。点からの位置で、f 倍した px。近いときは null
+function bridgeLeader(o, w, f = 1) {
+  const ax = o.dx * f, ay = o.dy * f, h = BRIDGE_LH * f / 2;
+  const nx = Math.max(ax, Math.min(0, ax + w * f)), ny = Math.max(ay - h, Math.min(0, ay + h)), d = Math.hypot(nx, ny);
+  if (d < 12 * f) return null;
+  return { x1: nx / d * 4.5 * f, y1: ny / d * 4.5 * f, x2: nx - nx / d * 1.5 * f, y2: ny - ny / d * 1.5 * f };
+}
+// 地図 m に橋の名前を出す（f は字の大きさの倍率。分割図の小さい図で使う）。動かせるのは、上の大きい地図だけ
 function attachBridges(m, f = 1) {
-  const g = L.layerGroup().addTo(m);
+  const g = L.layerGroup().addTo(m), edit = m === map;
   let seq = 0;
   const update = async () => {
     const my = ++seq, list = await bridgesIn(m);
     if (my !== seq) return;
     g.clearLayers();
     for (const br of list) {
+      const p0 = m.latLngToContainerPoint([br.lat, br.lon]), o = bridgeOff(br), t = bridgeText(br), w = bridgeTextW(t);
+      const line = L.polyline([[br.lat, br.lon], [br.lat, br.lon]], { color: BRIDGE_COLOR, weight: 1.3 * f, opacity: 1, lineCap: 'round', interactive: false });
+      const setLine = q => {
+        const ld = bridgeLeader(q, w, f);
+        if (!ld) return g.removeLayer(line);
+        line.setLatLngs([m.containerPointToLatLng([p0.x + ld.x1, p0.y + ld.y1]), m.containerPointToLatLng([p0.x + ld.x2, p0.y + ld.y2])]);
+        if (!g.hasLayer(line)) g.addLayer(line);
+      };
+      setLine(o);
       g.addLayer(L.marker([br.lat, br.lon], { interactive: false, keyboard: false, zIndexOffset: -2000,
-        icon: L.divIcon({ className: 'bridge-label', iconSize: [0, 0], iconAnchor: [0, 0],
-          html: `<span class="bd" style="transform:translate(-50%,-50%) scale(${f})"></span><span class="bt" style="transform-origin:-10px 6px;transform:scale(${f})">${esc(bridgeText(br))}</span>` }) }));
+        icon: L.divIcon({ className: 'bridge-label', iconSize: [0, 0], iconAnchor: [0, 0], html: `<span class="bd" style="transform:translate(-50%,-50%) scale(${f})"></span>` }) }));
+      const tm = L.marker(m.containerPointToLatLng([p0.x + o.dx * f, p0.y + o.dy * f]), { interactive: edit, draggable: edit, keyboard: false, zIndexOffset: -1900,
+        icon: L.divIcon({ className: 'bridge-text' + (edit ? ' movable' : ''), iconSize: [0, 0], iconAnchor: [0, 0],
+          html: `<span class="bt" style="transform:translateY(-50%) scale(${f})"${edit ? ' title="ドラッグで動かせます"' : ''}>${esc(t)}</span>` }) });
+      if (edit) {
+        tm.on('drag', () => { const q = m.latLngToContainerPoint(tm.getLatLng()); setLine({ dx: q.x - p0.x, dy: q.y - p0.y }); });
+        tm.on('dragend', () => {
+          const q = m.latLngToContainerPoint(tm.getLatLng());
+          bridgeOffsets[bridgeKey(br)] = { dx: Math.round(q.x - p0.x), dy: Math.round(q.y - p0.y) };
+          showBridgeReset();
+          scheduleGallery();
+          scheduleSave();
+        });
+      }
+      g.addLayer(tm);
     }
-    if (m === map) $('bridgeHint').textContent = bridgeOn() && map.getZoom() < BRIDGE_MIN_ZOOM ? '（拡大すると出ます）' : '';
+    if (edit) $('bridgeHint').textContent = bridgeOn() && map.getZoom() < BRIDGE_MIN_ZOOM ? '（拡大すると出ます）' : '';
   };
   m.on('moveend', update);
   update();
   return { update, remove: () => { m.off('moveend', update); m.removeLayer(g); } };
 }
-// 画像・Word の位置図に、橋の名前を描く（画面と同じ大きさの割合で）
+function showBridgeReset() { $('bridgeReset').classList.toggle('hidden', !bridgeOn() || !Object.keys(bridgeOffsets).length); }
+// 画像・Word の位置図に、橋の名前を描く（画面と同じ大きさの割合で。動かした位置と引き出し線も）
 function drawBridges(ctx, list, k) {
   ctx.save();
-  ctx.font = `bold ${12 * k}px "Noto Sans CJK JP", "Yu Gothic", "Meiryo", sans-serif`;
+  ctx.font = bridgeFont(BRIDGE_FONT * k);
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  for (const br of list) {
-    const p = map.latLngToContainerPoint([br.lat, br.lon]), x = p.x * k, y = p.y * k;
-    ctx.beginPath(); ctx.arc(x, y, 3.5 * k, 0, Math.PI * 2);
+  ctx.lineCap = 'round';
+  const items = list.map(br => { const p = map.latLngToContainerPoint([br.lat, br.lon]), t = bridgeText(br); return { x: p.x * k, y: p.y * k, o: bridgeOff(br), t, w: bridgeTextW(t) }; });
+  for (const it of items) {
+    const ld = bridgeLeader(it.o, it.w, k);
+    if (ld) {
+      ctx.beginPath(); ctx.moveTo(it.x + ld.x1, it.y + ld.y1); ctx.lineTo(it.x + ld.x2, it.y + ld.y2);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 3.2 * k; ctx.stroke();
+      ctx.strokeStyle = BRIDGE_COLOR; ctx.lineWidth = 1.3 * k; ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(it.x, it.y, 3.5 * k, 0, Math.PI * 2);
     ctx.fillStyle = '#c8102e'; ctx.fill(); ctx.lineWidth = 1.2 * k; ctx.strokeStyle = '#fff'; ctx.stroke();
-    const t = bridgeText(br);
-    ctx.lineWidth = 3 * k; ctx.strokeStyle = '#fff'; ctx.strokeText(t, x + 10 * k, y + 1 * k);
-    ctx.fillStyle = '#8b1530'; ctx.fillText(t, x + 10 * k, y + 1 * k);
+  }
+  for (const it of items) {
+    const x = it.x + it.o.dx * k, y = it.y + it.o.dy * k;
+    ctx.lineWidth = 3 * k; ctx.strokeStyle = '#fff'; ctx.strokeText(it.t, x, y);
+    ctx.fillStyle = BRIDGE_COLOR; ctx.fillText(it.t, x, y);
   }
   ctx.restore();
 }
@@ -1949,7 +2004,8 @@ function applyQmap(q, here = qmapCovers(q)) {
   renderQlist();
 }
 $('qmapFind').addEventListener('input', renderQlist);
-$('mapBridges').addEventListener('change', () => { if (bridgeOverlay) bridgeOverlay.update(); scheduleGallery(); scheduleSave(); });
+$('mapBridges').addEventListener('change', () => { if (bridgeOverlay) bridgeOverlay.update(); showBridgeReset(); scheduleGallery(); scheduleSave(); });
+$('bridgeReset').onclick = () => { bridgeOffsets = {}; if (bridgeOverlay) bridgeOverlay.update(); showBridgeReset(); scheduleGallery(); scheduleSave(); };
 $('qmapSel').addEventListener('change', () => { const it = qlist && qlist[+$('qmapSel').value]; if ($('qmapSel').value !== '' && it) useQlistItem(it); });
 async function useQmap() {
   // URL と出典を逆の欄に貼ったときは入れかえる
@@ -2023,7 +2079,7 @@ function mapState() {
   // 分割図を表示中でも、保存するのは全体図の表示範囲
   const ov = docxKeep ? docxKeep : sheetIdx && overallView ? overallView : { center: map.getCenter(), zoom: map.getZoom() };
   const c = L.latLng(ov.center);
-  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
+  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bridgeOffsets, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
 }
 function applyMapState() {
   if (!map) return;
@@ -2031,6 +2087,8 @@ function applyMapState() {
   if (m) {
     qmap = m.qmap || null;
     $('mapBridges').checked = !!m.bridges;
+    bridgeOffsets = m.bridgeOffsets || {};
+    showBridgeReset();
     if (LAYERS[m.layer]) { $('mapLayer').value = m.layer; setLayer(m.layer); }
     if (m.scale) $('mapScale').value = m.scale;
     if (m.labelScale) $('mapLabelScale').value = m.labelScale;
@@ -2053,6 +2111,7 @@ function applyMapState() {
     if (m.scaleSheet) $('scaleSheet').value = m.scaleSheet === 'none' ? 'fit' : m.scaleSheet;
   }
   sheetList = (m && m.sheetList) || [];
+  bridgeOffsets = (m && m.bridgeOffsets) || {};
   northPos = (m && m.northPos) || null;
   scalePos = (m && m.scalePos) || null;
   sheetIdx = 0; overallView = null;
@@ -2520,6 +2579,7 @@ function renderGallery() {
     // 橋の名前（印刷したときと同じ割合の字の大きさ）
     const bk = bridgeOn() ? f.toFixed(4) : '';
     if (m.bridgeKey !== bk) { if (m.bridges) m.bridges.remove(); m.bridges = bk ? attachBridges(mm, f) : null; m.bridgeKey = bk; }
+    else if (m.bridges) m.bridges.update(); // 動かした名前の位置を反映する
     m.marks.clearLayers();
     for (const p of byNumber()) {
       if (p.lat == null) continue;
@@ -5971,7 +6031,13 @@ function applyDocState(st) {
     const m = st.map;
     if (m && map) {
       const qChanged = JSON.stringify(m.qmap || null) !== JSON.stringify(qmap);
-      if ($('mapBridges').checked !== !!m.bridges) { $('mapBridges').checked = !!m.bridges; if (bridgeOverlay) bridgeOverlay.update(); scheduleGallery(); }
+      if ($('mapBridges').checked !== !!m.bridges || JSON.stringify(m.bridgeOffsets || {}) !== JSON.stringify(bridgeOffsets)) {
+        $('mapBridges').checked = !!m.bridges;
+        bridgeOffsets = m.bridgeOffsets || {};
+        if (bridgeOverlay) bridgeOverlay.update();
+        showBridgeReset();
+        scheduleGallery();
+      }
       qmap = m.qmap || null;
       if (LAYERS[m.layer] && $('mapLayer').value !== m.layer && (!LAYERS[m.layer].bg || bgDoc)) { $('mapLayer').value = m.layer; setLayer(m.layer); }
       else if (qChanged && LAYERS[$('mapLayer').value].q) setLayer($('mapLayer').value);
