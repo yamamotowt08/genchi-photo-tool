@@ -166,7 +166,9 @@ if (typeof exports === 'object' && typeof module === 'object') {
   .map-tools label { min-width: 140px; }
   .map-tools label.color { min-width: 0; }
   .qmap-in { flex: 1 1 22em; }
-  .qmap-steps { margin: 0 0 10px; padding-left: 1.6em; font-size: 13px; line-height: 1.8; }
+  .qmap-url { margin-top: 8px; font-size: 13px; }
+  .qmap-url summary { cursor: pointer; color: var(--muted); }
+  .qmap-steps { margin: 8px 0 10px; padding-left: 1.6em; font-size: 13px; line-height: 1.8; }
   .qmap-in input { width: 100%; }
   .map-tools input[type=color] { display: block; width: 56px; height: 34px; margin-top: 4px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; }
   .map-layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; align-items: start; }
@@ -465,7 +467,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
   <section class="tab off" id="tab-map">
     <div class="panel">
       <div class="map-tools main-tools">
-        <label class="inline">地図 <select id="mapLayer"><option value="std">標準地図</option><option value="pale">淡色地図</option><option value="photo">写真</option><option value="fgd">基盤地図情報</option><option value="qchizu">全国Q地図（URL を貼る）</option><optgroup label="背景図"><option value="bg" disabled>背景図だけ</option><option value="bgpale" disabled>背景図＋淡色地図</option><option value="bgstd" disabled>背景図＋標準地図</option><option value="bgphoto" disabled>背景図＋写真</option></optgroup></select></label>
+        <label class="inline">地図 <select id="mapLayer"><option value="std">標準地図</option><option value="pale">淡色地図</option><option value="photo">写真</option><option value="fgd">基盤地図情報</option><option value="qchizu">全国Q地図</option><optgroup label="背景図"><option value="bg" disabled>背景図だけ</option><option value="bgpale" disabled>背景図＋淡色地図</option><option value="bgstd" disabled>背景図＋標準地図</option><option value="bgphoto" disabled>背景図＋写真</option></optgroup></select></label>
         <button id="mapFit" title="写真が全部入るように表示します">全体を表示</button>
         <label id="sheetViewWrap" class="hidden inline">表示する図 <select id="sheetView"></select></label>
         <span id="scaleInfo" class="sub"></span>
@@ -480,20 +482,24 @@ if (typeof exports === 'object' && typeof module === 'object') {
         <button id="mapPng" title="位置図を画像（PNG）で保存します">画像で保存</button>
       </div>
       <div id="qmapBox" class="tool-box hidden">
-        <ol class="qmap-steps">
-          <li><button id="qmapOpen" class="small">全国Q地図を開く</button>（今見ている場所が開きます）</li>
-          <li>全国Q地図の左の「地図の種類」から、使いたい地図（森林基本図・航空写真・古い地図など）を押します。</li>
-          <li>左下の「選択中の地図」で、その地図の右の <b>i</b>（青い丸）を押します。</li>
-          <li>出てきた窓の「<b>タイル URL</b>」の「コピー」を押し、下の「タイル URL」に貼ります。</li>
-          <li>同じ窓の「<b>出典</b>」の「コピー」を押し、下の「出典」に貼ります。</li>
-          <li>「この地図を使う」を押します。その地図がない場所には、国土地理院の淡色地図が出ます。</li>
-        </ol>
+        <p class="note">たとえば「東京都」「森林基本図」「空中写真」と入れてさがし、「使う地図」から選ぶだけで、その地図が背景になります。その地図がない場所には、国土地理院の淡色地図が出ます。</p>
         <div class="map-tools">
-          <label class="qmap-in">タイル URL<input type="text" id="qmapUrl" spellcheck="false" placeholder="たとえば https://mapdata.qchizu.jp/t13001/01/{z}/{x}/{y}.png"></label>
-          <label class="qmap-in">出典<input type="text" id="qmapCredit" placeholder="たとえば Q地図タイル(測量法に基づく東京都知事承認(複製)…)"></label>
-          <button id="qmapUse" class="primary">この地図を使う</button>
+          <label class="qmap-in">さがす<input type="search" id="qmapFind" placeholder="たとえば 東京都、森林基本図、空中写真"></label>
+          <label class="qmap-in">使う地図<select id="qmapSel"><option value="">（地図の一覧を読み込んでいます…）</option></select></label>
         </div>
         <div id="qmapMsg" class="msg"></div>
+        <details class="qmap-url"><summary>一覧にない地図を使う（URL を貼る）</summary>
+          <ol class="qmap-steps">
+            <li><button id="qmapOpen" class="small">全国Q地図を開く</button>（今見ている場所が開きます）</li>
+            <li>使いたい地図を出し、左下の「選択中の地図」で、その地図の右の <b>i</b>（青い丸）を押します。</li>
+            <li>出てきた窓の「<b>タイル URL</b>」と「<b>出典</b>」の「コピー」を押し、下のそれぞれの欄に貼って「この地図を使う」を押します。</li>
+          </ol>
+          <div class="map-tools">
+            <label class="qmap-in">タイル URL<input type="text" id="qmapUrl" spellcheck="false" placeholder="たとえば https://mapdata.qchizu.jp/t13001/01/{z}/{x}/{y}.png"></label>
+            <label class="qmap-in">出典<input type="text" id="qmapCredit" placeholder="たとえば Q地図タイル(測量法に基づく東京都知事承認(複製)…)"></label>
+            <button id="qmapUse">この地図を使う</button>
+          </div>
+        </details>
       </div>
       <div class="tool-box hidden" data-box="look">
         <div class="map-tools">
@@ -1753,7 +1759,11 @@ function showQmapBox() {
   const on = !!LAYERS[$('mapLayer').value].q;
   $('qmapBox').classList.toggle('hidden', !on);
   if (on && qmap && document.activeElement !== $('qmapUrl')) { $('qmapUrl').value = qmap.url; $('qmapCredit').value = qmap.credit || ''; }
-  if (on && !qmap && !$('qmapMsg').textContent) qmapMsg('上の手順で、タイル URL と出典を貼ってください。貼るまでは淡色地図が出ます。');
+  if (on && !qmap && !$('qmapMsg').textContent) qmapMsg('「使う地図」から地図を選んでください。選ぶまでは淡色地図が出ます。');
+  if (on && !qlist) loadQlist().then(renderQlist).catch(() => {
+    $('qmapSel').innerHTML = '<option value="">（一覧を読み込めませんでした）</option>';
+    qmapMsg('全国Q地図の地図の一覧を読み込めませんでした。インターネットにつながっているか確認してください（「一覧にない地図を使う」から URL を貼っても使えます）。', 'err');
+  });
 }
 function qmapMsg(text, cls) { $('qmapMsg').textContent = text; $('qmapMsg').className = 'msg' + (cls ? ' ' + cls : ''); }
 const htmlText = h => new DOMParser().parseFromString(String(h || ''), 'text/html').body.textContent.trim();
@@ -1794,6 +1804,83 @@ async function resolveQmap(raw) {
   }
   return q;
 }
+// 全国Q地図の地図の一覧（Q地図の地図ページが使っている一覧から、Q地図タイルの画像の地図だけを取り出す）
+const QLIST_URL = 'https://qchizu.jp/maps/layers_txt/layers99.txt';
+let qlist = null, qlistLoading = null;
+function loadQlist() {
+  if (!qlistLoading) qlistLoading = fetch(QLIST_URL).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
+    const out = [];
+    const walk = (e, path) => (e.entries || []).forEach(x => {
+      if (x.entries) return walk(x, [...path, (x.title || '').trim()]);
+      // 線や点の地図（styleurl・tileTemplate、データ番号が m で始まるもの）と、「└ 測量年」のような重ねる用の地図は除く
+      if (!/^https:\/\/mapdata\.qchizu\.jp\/.+\.tilejson$/.test(x.tilejson || '') || /qchizu\.jp\/m\d/.test(x.tilejson) || x.styleurl || x.tileTemplate || /^└/.test(x.title || '')) return;
+      out.push({ group: path.filter(Boolean).join(' > ').replace(/(^|> )\d+\./g, '$1'), title: (x.title || '').trim(), tilejson: x.tilejson, credit: htmlText(x.attribution) });
+    });
+    (d.layers || []).forEach(L => walk(L, [(L.title || '').trim()]));
+    return (qlist = out);
+  }).catch(e => { qlistLoading = null; throw e; });
+  return qlistLoading;
+}
+// さがす欄の言葉（空白で区切ると、全部を含むもの）で絞って、使う地図の選択肢を作る
+function renderQlist() {
+  if (!qlist) return;
+  const norm = t => t.normalize('NFKC').toLowerCase();
+  const terms = norm($('qmapFind').value).split(/\s+/).filter(Boolean);
+  const hit = qlist.map((it, i) => ({ it, i })).filter(({ it }) => terms.every(t => norm(it.group + ' ' + it.title).includes(t)));
+  const groups = new Map();
+  hit.forEach(h => { if (!groups.has(h.it.group)) groups.set(h.it.group, []); groups.get(h.it.group).push(h); });
+  $('qmapSel').innerHTML = `<option value="">${hit.length ? `（ここから選んでください：${hit.length} 種類）` : '（見つかりません。ほかの言葉でさがしてください）'}</option>` +
+    [...groups].map(([g, hs]) => `<optgroup label="${esc(g || '全国Q地図')}">` + hs.map(h => `<option value="${h.i}">${esc(h.it.title)}</option>`).join('') + '</optgroup>').join('');
+  const cur = qmap && qmap.tilejson ? hit.find(h => h.it.tilejson === qmap.tilejson) : null;
+  if (cur) $('qmapSel').value = String(cur.i);
+}
+// 一覧から選んだ地図を使う
+async function useQlistItem(it) {
+  $('qmapSel').disabled = true;
+  qmapMsg(`「${it.title}」を読み込んでいます…`);
+  try {
+    const info = await (await fetch(it.tilejson)).json();
+    const t0 = (info.tiles && info.tiles[0]) || '', ext = (t0.match(/\.(png|webp|jpe?g)(\?|$)/i) || [])[1];
+    if (!ext || /datapng|encoding/i.test(JSON.stringify(info))) throw new Error(`「${it.title}」は、位置図の背景には使えない種類の地図です。ほかの地図を選んでください。`);
+    const q = { title: it.title, tilejson: it.tilejson, credit: it.credit || htmlText(info.attribution), tile: info.tileSize === 512 ? 512 : 256,
+      minz: Number.isFinite(info.minzoom) ? info.minzoom : 0, maxz: Number.isFinite(info.maxzoom) ? info.maxzoom : 18, bounds: Array.isArray(info.bounds) ? info.bounds : null,
+      // Q地図がすすめる、地図が更新されても読めなくならない URL（…/名前/{z}/{x}/{y}.拡張子）。読めないときは TileJSON の URL
+      url: it.tilejson.replace(/\.tilejson$/, `/{z}/{x}/{y}.${ext}`) };
+    if (q.bounds && !(await probeTileAt(q.url, q))) q.url = t0;
+    applyQmap(q);
+  } catch (e) { qmapMsg(e.message || '地図を読み込めませんでした。インターネットにつながっているか確認してください。', 'err'); }
+  finally { $('qmapSel').disabled = false; }
+}
+// 地図の範囲のまん中のタイルが読めるか
+async function probeTileAt(url, q) {
+  const [w, s, e, n] = q.bounds, z = Math.max(q.minz, Math.min(q.maxz, 12)), N = Math.pow(2, z), lat = (s + n) / 2;
+  const x = Math.floor(((w + e) / 2 + 180) / 360 * N);
+  const y = Math.floor((1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * N);
+  return !!(await loadImg(tileSrc(url, z, x, y), true));
+}
+// 写真（なければ今見ている場所）が、地図の範囲に入っているか
+function qmapCovers(q) {
+  if (!q.bounds) return true;
+  const [w, s, e, n] = q.bounds, pts = byNumber().filter(p => p.lat != null).map(p => [p.lat, p.lon]);
+  if (!pts.length && map) { const c = map.getCenter(); pts.push([c.lat, c.lng]); }
+  return pts.some(([lat, lon]) => lat >= s && lat <= n && lon >= w && lon <= e);
+}
+function applyQmap(q, here = qmapCovers(q)) {
+  qmap = q;
+  $('qmapUrl').value = q.url;
+  $('qmapCredit').value = q.credit || '';
+  $('mapLayer').value = 'qchizu';
+  setLayer('qchizu');
+  scheduleSave();
+  const notes = [`${q.title ? `「${q.title}」` : '地図'}を使っています（出典：${qmapCredit().replace(/^出典：/, '')}）。`];
+  if (!q.credit) notes.push('出典が空です。「一覧にない地図を使う」の「出典」に、その地図の出典を入れてください（位置図の右下に入ります）。');
+  if (!here) notes.push(q.title ? 'この地図は、写真の場所にはありません（写真の場所は淡色地図だけになります）。ほかの地図を選んでください。'
+    : '今表示している場所には、この地図がないようです（その場所は淡色地図だけになります）。地図の範囲か URL を確かめてください。');
+  qmapMsg(notes.join('\n'), notes.length > 1 ? 'warn' : 'ok');
+  renderQlist();
+}
+$('qmapFind').addEventListener('input', renderQlist);
+$('qmapSel').addEventListener('change', () => { const it = qlist && qlist[+$('qmapSel').value]; if ($('qmapSel').value !== '' && it) useQlistItem(it); });
 async function useQmap() {
   // URL と出典を逆の欄に貼ったときは入れかえる
   if (!/^https?:\/\//i.test($('qmapUrl').value.trim()) && /^https?:\/\//i.test($('qmapCredit').value.trim())) {
@@ -1809,16 +1896,7 @@ async function useQmap() {
     q.credit = $('qmapCredit').value.trim() || q.credit;
     const here = q.here;
     delete q.here;
-    qmap = q;
-    $('qmapUrl').value = q.url;
-    $('qmapCredit').value = q.credit;
-    $('mapLayer').value = 'qchizu';
-    setLayer('qchizu');
-    scheduleSave();
-    const notes = [`地図を変えました（出典：${qmapCredit().replace(/^出典：/, '')}）。`];
-    if (!q.credit) notes.push('出典が空です。i の窓の「出典」の「コピー」を押して、「出典」に貼ってください（位置図の右下に入ります）。');
-    if (!here) notes.push('今表示している場所には、この地図がないようです（その場所は淡色地図だけになります）。地図の範囲か URL を確かめてください。');
-    qmapMsg(notes.join('\n'), notes.length > 1 ? 'warn' : 'ok');
+    applyQmap(q, here);
   } catch (e) { qmapMsg(e.message, 'err'); }
   finally { $('qmapUse').disabled = false; }
 }
