@@ -1942,9 +1942,9 @@ function setLayer(key) {
 function mapState() {
   if (!map) return project.map || null;
   // 分割図を表示中でも、保存するのは全体図の表示範囲
-  const ov = sheetIdx && overallView ? overallView : { center: map.getCenter(), zoom: map.getZoom() };
+  const ov = docxKeep ? docxKeep : sheetIdx && overallView ? overallView : { center: map.getCenter(), zoom: map.getZoom() };
   const c = L.latLng(ov.center);
-  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
+  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
 }
 function applyMapState() {
   if (!map) return;
@@ -2100,6 +2100,7 @@ let sheetIdx = 0;        // 0 = 全体図、1〜 = 分割図
 let overallView = null;  // 分割図を見ている間の、全体図の表示範囲
 let sheetList = [];      // 描いた範囲 { s, w, n, e }（緯度経度）。この数が分割図の枚数
 let sheets = [];         // 分割図 { center: [lat, lon], S, src }
+let docxKeep = null; // Word を作るために全体図の表示を合わせている間の、元の表示（この間に保存されても、こちらを保存する）
 let autoKeep = null; // 自動の分割図で Word を作っている間の、本当の分割図の設定（この間に保存されても、こちらを保存する）
 let rendering = false;   // Word や画像を作るために地図を動かしている間
 const fmtScale = S => `1:${Math.round(S).toLocaleString()}`;
@@ -2264,10 +2265,13 @@ function updateScaleInfo() {
 }
 function showFigure(idx) {
   if (drawing) endDraw();
-  if (sheetIdx === 0 && idx !== 0) overallView = { center: map.getCenter(), zoom: map.getZoom() };
+  const from = sheetIdx;
+  if (from === 0 && idx !== 0) overallView = { center: map.getCenter(), zoom: map.getZoom() };
   sheetIdx = idx;
   if (idx === 0) {
-    if (overallView) map.setView(overallView.center, overallView.zoom, { animate: false });
+    // 分割図から戻るときだけ、覚えておいた全体図の表示に戻す（全体図を見ているときは、今の表示のまま。
+    // 前は、一度分割図を開くと、そのあと全体図を動かしても Word には古い表示の全体図が入っていた）
+    if (from !== 0 && overallView) map.setView(overallView.center, overallView.zoom, { animate: false });
   } else {
     const sh = sheets[idx - 1];
     map.setView(sh.center, zoomForScale(sh.S, sh.center[0]), { animate: false });
@@ -6251,14 +6255,42 @@ function autoDocxSheets() {
   if (!rects.length || (rects.length < 2 && !outside)) return null;
   return { S, rects };
 }
+// Word の全体図に、写真が全部入るようにする（矢印と番号が切れないよう、ふちから少し内側に）。
+// 今の表示で全部入っていれば、そのまま。縮尺が決まっていて入らないときは、全部入るきりのいい縮尺にする
+function fitOverallForDocx() {
+  const pts = byNumber().filter(p => p.lat != null);
+  if (!pts.length) return '';
+  const size = map.getSize(), M = Math.min(60, size.x * 0.06, size.y * 0.06);
+  const inside = pts.every(p => { const q = map.latLngToContainerPoint([p.lat, p.lon]); return q.x >= M && q.y >= M && q.x <= size.x - M && q.y <= size.y - M; });
+  if (inside) return '';
+  const b = L.latLngBounds(pts.map(p => [p.lat, p.lon])), c = b.getCenter(), S = scaleAll();
+  if (!S) {
+    map.fitBounds(b, { padding: [M, M], maxZoom: 18, animate: false });
+    return '全体図に写真が全部入るように、全体図の表示を合わせました。';
+  }
+  const wm = map.distance([c.lat, b.getWest()], [c.lat, b.getEast()]), hm = map.distance([b.getSouth(), c.lng], [b.getNorth(), c.lng]);
+  const need = Math.max(wm / (PAPER_W_M * (size.x - 2 * M) / size.x), hm / (PAPER_H_M * (size.y - 2 * M) / size.y));
+  const S2 = need > S ? (SCALES.find(x => x >= need) || SCALES[SCALES.length - 1]) : S;
+  $('scaleAll').value = String(S2);
+  map.setView(c, zoomForScale(S2, c.lat), { animate: false });
+  return S2 !== S ? `全体図の縮尺 ${fmtScale(S)} では写真が全部入らないので、Word の全体図だけ ${fmtScale(S2)} にしました。`
+    : '全体図に写真が全部入るように、全体図の表示を写真のまん中に合わせました。';
+}
 // 平面図のページ（全体図と分割図）を作る
 let mapNote = ''; // 自動で分割図を作ったかどうかのお知らせ
 async function makeMapPages(progress) {
   const asShapes = $('docxMarks').value === 'shape';
   const startIdx = sheetIdx, pages = [];
-  let auto = null;
+  let auto = null, fitNote = '';
   rendering = true;
   try {
+    // 全体図は、写真が全部入るようにする（画面の表示はあとで元に戻す）
+    if (docxWithMap() && map) {
+      showFigure(0);
+      docxKeep = { center: map.getCenter(), zoom: map.getZoom(), scaleAll: $('scaleAll').value };
+      fitNote = fitOverallForDocx();
+      if (fitNote) overallView = { center: map.getCenter(), zoom: map.getZoom() };
+    }
     // 分割図を描いていなければ、必要なときだけ、Word に入れる間だけの分割図を自動で作る
     if (docxWithMap() && !sheetList.length && $('docxAutoSheet').value === 'auto' && map) {
       showFigure(0);
@@ -6286,13 +6318,21 @@ async function makeMapPages(progress) {
       autoKeep = null;
       refreshSheets();
     }
+    if (docxKeep) {
+      showFigure(0);
+      $('scaleAll').value = docxKeep.scaleAll;
+      map.setView(docxKeep.center, docxKeep.zoom, { animate: false });
+      applyFigureScale();
+      overallView = null;
+      docxKeep = null;
+    }
     showFigure(startIdx);
     rendering = false;
   }
   // 保存したときのお知らせに添える
-  mapNote = !docxWithMap() || sheetList.length || $('docxAutoSheet').value !== 'auto' ? ''
+  mapNote = (fitNote ? '\n' + fitNote : '') + (!docxWithMap() || sheetList.length || $('docxAutoSheet').value !== 'auto' ? ''
     : auto ? `\n全体図だけでは見にくいので、分割図を自動で ${auto.rects.length} 枚作って、全体図のあとに入れました（縮尺 ${fmtScale(auto.S)}）。`
-    : '\n分割しなくてもすむ（写真が少ない・範囲が狭い）ので、分割図は入れずに全体図だけ入れました。';
+    : '\n分割しなくてもすむ（写真が少ない・範囲が狭い）ので、分割図は入れずに全体図だけ入れました。');
   return pages;
 }
 // 平面図のページと、写真台帳に載せる写真（list）から Word ファイルを作る
