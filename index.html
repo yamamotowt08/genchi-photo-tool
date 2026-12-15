@@ -2285,7 +2285,13 @@ function fitScale(r) {
 // 分割図の縮尺は、全部の図でそろえる（「範囲に合わせる」のときは、描いた範囲がどれも入る縮尺）
 function computeSheets() {
   const S = scaleSheetFixed() || (sheetList.length ? Math.max(...sheetList.map(fitScale)) : null);
-  sheets = sheetList.map(r => ({ center: [(r.s + r.n) / 2, (r.w + r.e) / 2], S, src: r }));
+  sheets = sheetList.map(r => {
+    const sh = { center: [(r.s + r.n) / 2, (r.w + r.e) / 2], S, src: r };
+    // 描いた範囲は、実際に印刷される枠（縮尺と紙で決まる大きさ）にそろえる。画面の四角を 1 つだけにするため
+    const b = sheetBounds(sh);
+    Object.assign(r, { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() });
+    return sh;
+  });
 }
 // 分割図として実際に印刷される範囲（中心と縮尺から決まる、平面図の紙の枠）
 function sheetBounds(sh) {
@@ -2312,13 +2318,12 @@ function drawSheetRects() {
   sheets.forEach((sh, i) => {
     const fb = sheetBounds(sh), r = sh.src;
     const shift = (b, d) => [[b[0][0] + d[0], b[0][1] + d[1]], [b[1][0] + d[0], b[1][1] + d[1]]];
-    const fbA = [[fb.getSouth(), fb.getWest()], [fb.getNorth(), fb.getEast()]], rA = [[r.s, r.w], [r.n, r.e]];
-    const rect = L.rectangle(fbA, { color: '#0050d0', weight: 2, dashArray: '8 5', fill: true, fillOpacity: 0.04, interactive: false }).addTo(rectLayer);
-    // 描いた範囲（実線）
-    const drawn = L.rectangle(rA, { color: '#0050d0', weight: 1.5, fill: false, interactive: false }).addTo(rectLayer);
-    // 枠の線をつかむための、見えない太い線（印刷される枠と、描いた範囲の両方）
+    const fbA = [[fb.getSouth(), fb.getWest()], [fb.getNorth(), fb.getEast()]];
+    // 分割図の範囲（印刷される枠）。描いた範囲もこの枠にそろえてあるので、四角は 1 つだけ
+    const rect = L.rectangle(fbA, { color: '#0050d0', weight: 2, fill: true, fillOpacity: 0.04, interactive: false }).addTo(rectLayer);
+    // 枠の線をつかむための、見えない太い線
     const grip = o => L.rectangle(o, { color: '#0050d0', weight: 14, opacity: 0, fill: false, className: 'sheet-move' }).addTo(rectLayer);
-    const grips = [grip(fbA), grip(rA)];
+    const grips = [grip(fbA)];
     grips.forEach(g => g.bindTooltip('ドラッグで枠ごと動かせます', { sticky: true, direction: 'top', offset: [0, -8] }));
     const handle = L.marker(fb.getNorthWest(), { draggable: true, keyboard: false, zIndexOffset: 5000,
       icon: L.divIcon({ className: 'sheet-handle', html: `<span title="ドラッグで枠ごと動かせます">${esc(sheetTitle(i))}</span>`, iconSize: [0, 0] }) }).addTo(rectLayer);
@@ -2326,9 +2331,7 @@ function drawSheetRects() {
     // 四角ごとずらして見せる（d は緯度・経度のずれ）
     const showShift = d => {
       rect.setBounds(shift(fbA, d));
-      drawn.setBounds(shift(rA, d));
       grips[0].setBounds(shift(fbA, d));
-      grips[1].setBounds(shift(rA, d));
       corners.forEach(c => c.setLatLng([c.at[0] + d[0], c.at[1] + d[1]]));
     };
     const finishShift = d => {
@@ -2374,7 +2377,7 @@ function drawSheetRects() {
           html: '<span title="ドラッグで範囲の形を変えられます"></span>' }) }).addTo(rectLayer);
       corner.at = [r[v], r[h]];
       corners.push(corner);
-      corner.on('drag', () => { drawn.setBounds([opp, corner.getLatLng()]); grips[1].setBounds([opp, corner.getLatLng()]); });
+      corner.on('drag', () => { rect.setBounds([opp, corner.getLatLng()]); grips[0].setBounds([opp, corner.getLatLng()]); });
       corner.on('dragend', () => {
         const b = L.latLngBounds([opp, corner.getLatLng()]);
         const a = map.latLngToContainerPoint(b.getNorthWest()), c = map.latLngToContainerPoint(b.getSouthEast());
@@ -2385,7 +2388,9 @@ function drawSheetRects() {
         Object.assign(r, { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() });
         refreshSheets();
         scheduleSave();
-        showMsg('mapMsg', `分割図「${sheetTitle(i)}」の範囲を変えました（縮尺 ${fmtScale(sheets[i].S)}）。`, 'ok');
+        showMsg('mapMsg', scaleSheetFixed()
+          ? `分割図の大きさは「分割図の縮尺」（${fmtScale(sheets[i].S)}）で決まるので、分割図「${sheetTitle(i)}」は、囲んだ範囲のまん中に動かしました。大きさを変えるときは「分割図の縮尺」を変えてください。`
+          : `分割図「${sheetTitle(i)}」の範囲を変えました（縮尺は、すべての分割図で ${fmtScale(sheets[i].S)}）。`, 'ok');
       });
     });
   });
