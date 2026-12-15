@@ -2203,8 +2203,10 @@ function fitScale(r) {
   const need = Math.max(wm / PAPER_W_M, hm / PAPER_H_M) * 0.999;
   return SCALES.find(S => S >= need) || SCALES[SCALES.length - 1];
 }
+// 分割図の縮尺は、全部の図でそろえる（「範囲に合わせる」のときは、描いた範囲がどれも入る縮尺）
 function computeSheets() {
-  sheets = sheetList.map(r => ({ center: [(r.s + r.n) / 2, (r.w + r.e) / 2], S: scaleSheetFixed() || fitScale(r), src: r }));
+  const S = scaleSheetFixed() || (sheetList.length ? Math.max(...sheetList.map(fitScale)) : null);
+  sheets = sheetList.map(r => ({ center: [(r.s + r.n) / 2, (r.w + r.e) / 2], S, src: r }));
 }
 // 分割図として実際に印刷される範囲（中心と縮尺から決まる、平面図の紙の枠）
 function sheetBounds(sh) {
@@ -2990,17 +2992,22 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
   // 全体図には、分割図の範囲を枠と「1」などで示す
   for (const r of opts.rects || []) {
     const a = map.latLngToContainerPoint(r.bounds.getNorthWest()), b = map.latLngToContainerPoint(r.bounds.getSouthEast());
+    // 印刷用：黒い実線の枠と、左上に枠で囲んだ分割図の番号（名前）
     ctx.save();
-    ctx.strokeStyle = '#0050d0'; ctx.lineWidth = 2 * k; ctx.setLineDash([8 * k, 5 * k]);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3.6 * k;
     ctx.strokeRect(a.x * k, a.y * k, (b.x - a.x) * k, (b.y - a.y) * k);
-    ctx.setLineDash([]);
-    ctx.font = `bold ${13 * k}px "Noto Sans CJK JP", "Yu Gothic", "Meiryo", sans-serif`;
-    ctx.textBaseline = 'top';
-    const tw = ctx.measureText(r.label).width;
-    ctx.fillStyle = 'rgba(255,255,255,.88)';
-    ctx.fillRect(a.x * k + 4 * k, a.y * k + 3 * k, tw + 10 * k, 19 * k);
-    ctx.fillStyle = '#0050d0';
-    ctx.fillText(r.label, a.x * k + 9 * k, a.y * k + 5 * k);
+    ctx.strokeStyle = '#111'; ctx.lineWidth = 1.6 * k;
+    ctx.strokeRect(a.x * k, a.y * k, (b.x - a.x) * k, (b.y - a.y) * k);
+    ctx.font = `bold ${14 * k}px "Noto Sans CJK JP", "Yu Gothic", "Meiryo", sans-serif`;
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(r.label).width, bw = Math.max(tw + 12 * k, 22 * k), bh = 22 * k;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(a.x * k, a.y * k, bw, bh);
+    ctx.lineWidth = 1.6 * k;
+    ctx.strokeRect(a.x * k, a.y * k, bw, bh);
+    ctx.fillStyle = '#111';
+    ctx.textAlign = 'center';
+    ctx.fillText(r.label, a.x * k + bw / 2, a.y * k + bh / 2 + 1 * k);
     ctx.restore();
   }
 
@@ -6309,8 +6316,8 @@ async function labelPng(no) {
 }
 // 今表示している図の位置図を 1 枚作る
 async function renderFigurePage(asShapes, caption) {
-  // 分割図の範囲の枠（青い点線）は、画面と画像だけに出し、Word には入れない
-  const mc = await renderMapCanvas(!asShapes, { scale: figScale(), rects: [] });
+  // 全体図には、分割図の範囲を黒い枠と番号で入れる
+  const mc = await renderMapCanvas(!asShapes, { scale: figScale(), rects: sheetIdx === 0 ? sheetRects() : [] });
   // 図形で入れるときは、画面上の位置と大きさを地図の横幅に対する割合で渡す
   const size = map.getSize();
   const marks = [];
@@ -6352,28 +6359,24 @@ function autoDocxSheets() {
   if (!rects.length || (rects.length < 2 && !outside)) return null;
   return { S, rects };
 }
-// Word の全体図に、写真が全部入るようにする（矢印と番号が切れないよう、ふちから少し内側に）。
-// 今の表示で全部入っていれば、そのまま。縮尺が決まっていて入らないときは、全部入るきりのいい縮尺にする
-function fitOverallForDocx() {
-  const pts = byNumber().filter(p => p.lat != null);
-  if (!pts.length) return '';
+// Word の全体図に、写真と分割図の範囲（withFrames のとき）が全部入るようにする（矢印と番号が切れないよう、ふちから少し内側に）。
+// 縮尺が決まっていて全部入っていれば、そのまま。入らないときや「自由」のときは、全部入るいちばん詳しいきりのいい縮尺にする
+function fitOverallForDocx(withFrames) {
+  const pts = byNumber().filter(p => p.lat != null).map(p => [p.lat, p.lon]);
+  if (withFrames) sheets.forEach(sh => { const b = sheetBounds(sh); pts.push([b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()]); });
+  if (!pts.length) return;
   // 下には縮尺・スケールバーと出典が出るので、下は広めにあける
   const size = map.getSize(), M = Math.min(60, size.x * 0.06, size.y * 0.06), MB = M + Math.min(50, size.y * 0.08);
-  const inside = pts.every(p => { const q = map.latLngToContainerPoint([p.lat, p.lon]); return q.x >= M && q.y >= M && q.x <= size.x - M && q.y <= size.y - MB; });
-  if (inside) return '';
-  const b = L.latLngBounds(pts.map(p => [p.lat, p.lon])), c = b.getCenter(), S = scaleAll();
-  if (!S) {
-    map.fitBounds(b, { paddingTopLeft: [M, M], paddingBottomRight: [M, MB], maxZoom: 18, animate: false });
-    return '全体図に写真が全部入るように、全体図の表示を合わせました。';
-  }
+  const S = scaleAll();
+  if (S && pts.every(([lat, lon]) => { const q = map.latLngToContainerPoint([lat, lon]); return q.x >= M && q.y >= M && q.x <= size.x - M && q.y <= size.y - MB; })) return;
+  const b = L.latLngBounds(pts), c = b.getCenter();
   const wm = map.distance([c.lat, b.getWest()], [c.lat, b.getEast()]), hm = map.distance([b.getSouth(), c.lng], [b.getNorth(), c.lng]);
-  const need = Math.max(wm / (PAPER_W_M * (size.x - 2 * M) / size.x), hm / (PAPER_H_M * (size.y - M - MB) / size.y));
-  const S2 = need > S ? (SCALES.find(x => x >= need) || SCALES[SCALES.length - 1]) : S;
+  const need = Math.max(wm / (PAPER_W_M * (size.x - 2 * M) / size.x), hm / (PAPER_H_M * (size.y - M - MB) / size.y), S || 0);
+  const S2 = SCALES.find(x => x >= need * 0.999) || SCALES[SCALES.length - 1];
   $('scaleAll').value = String(S2);
   map.setView(c, zoomForScale(S2, c.lat), { animate: false });
-  map.panBy([0, (MB - M) / 2], { animate: false }); // 写真のまん中を、上下のあきの真ん中に
-  return S2 !== S ? `全体図の縮尺 ${fmtScale(S)} では写真が全部入らないので、Word の全体図だけ ${fmtScale(S2)} にしました。`
-    : '全体図に写真が全部入るように、全体図の表示を写真のまん中に合わせました。';
+  map.panBy([0, (MB - M) / 2], { animate: false }); // まん中を、上下のあきの真ん中に
+  applyFigureScale();
 }
 // 平面図のページ（全体図と分割図）を作る
 let mapNote = ''; // 自動で分割図を作ったかどうかのお知らせ
@@ -6381,15 +6384,14 @@ async function makeMapPages(progress, opts = {}) {
   // 見るだけのとき（opts.preview）は、矢印と番号も図に描き込む
   const asShapes = !opts.preview && $('docxMarks').value === 'shape';
   const startIdx = sheetIdx, pages = [];
-  let auto = null, fitNote = '';
+  let auto = null, fitInfo = null;
   rendering = true;
   try {
     // 全体図は、写真が全部入るようにする（画面の表示はあとで元に戻す）
     if (docxWithMap() && map) {
       showFigure(0);
       docxKeep = { center: map.getCenter(), zoom: map.getZoom(), scaleAll: $('scaleAll').value };
-      fitNote = fitOverallForDocx();
-      if (fitNote) overallView = { center: map.getCenter(), zoom: map.getZoom() };
+      fitOverallForDocx(false);
     }
     // 分割図を描いていなければ、必要なときだけ、Word に入れる間だけの分割図を自動で作る
     if (docxWithMap() && !sheetList.length && $('docxAutoSheet').value === 'auto' && map) {
@@ -6401,6 +6403,13 @@ async function makeMapPages(progress, opts = {}) {
         $('scaleSheet').value = String(auto.S);
         computeSheets();
       }
+    }
+    // 全体図に、分割図の範囲も全部入るようにする
+    if (docxWithMap() && map && sheets.length) { showFigure(0); fitOverallForDocx(true); }
+    if (docxKeep) {
+      const c = map.getCenter();
+      fitInfo = { was: docxKeep.scaleAll, scale: $('scaleAll').value, frames: sheets.length,
+        moved: Math.abs(c.lat - docxKeep.center.lat) > 1e-7 || Math.abs(c.lng - docxKeep.center.lng) > 1e-7 || Math.abs(map.getZoom() - docxKeep.zoom) > 1e-6 };
     }
     // 全体図と分割図を 1 枚ずつ表示しながら作り、最後に元の表示に戻す
     const figs = [{ idx: 0, caption: sheets.length ? '図　写真位置図（全体図）' : '図　写真位置図' },
@@ -6430,7 +6439,11 @@ async function makeMapPages(progress, opts = {}) {
     rendering = false;
   }
   // 保存したときのお知らせに添える
-  mapNote = (fitNote ? '\n' + fitNote : '') + (!docxWithMap() || sheetList.length || $('docxAutoSheet').value !== 'auto' ? ''
+  const what = fitInfo && fitInfo.frames ? '写真と分割図の範囲' : '写真';
+  const overallNote = !docxWithMap() || !fitInfo ? '' : fitInfo.scale !== fitInfo.was
+    ? `\nWord の全体図は、${what}が全部入る縮尺 ${fmtScale(+fitInfo.scale)} にしました${fitInfo.was === 'free' ? '' : `（画面の全体図は ${fmtScale(+fitInfo.was)} のまま）`}。`
+    : fitInfo.moved ? `\nWord の全体図に${what}が全部入るように、表示を合わせました。` : '';
+  mapNote = overallNote + (!docxWithMap() || sheetList.length || $('docxAutoSheet').value !== 'auto' ? ''
     : auto ? `\n全体図だけでは見にくいので、分割図を自動で ${auto.rects.length} 枚作って、全体図のあとに入れました（縮尺 ${fmtScale(auto.S)}）。`
     : '\n分割しなくてもすむ（写真が少ない・範囲が狭い）ので、分割図は入れずに全体図だけ入れました。');
   return pages;
