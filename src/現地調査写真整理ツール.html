@@ -87,6 +87,8 @@
   .map-tools label { min-width: 140px; }
   .map-tools label.color { min-width: 0; }
   .qmap-in { flex: 1 1 22em; }
+  .pos-order { display: inline-flex; gap: 4px; align-items: center; }
+  .pos-order select { width: auto; margin: 0; padding: 6px 8px; }
   .bridge-label { pointer-events: none !important; }
   .bridge-label .bd { position: absolute; left: 0; top: 0; width: 7px; height: 7px; border-radius: 50%; background: #c8102e; box-shadow: 0 0 0 1.2px #fff; transform: translate(-50%, -50%); }
   .bridge-text { pointer-events: none; }
@@ -456,6 +458,10 @@
           <button id="mapLabelAvoid" title="ほかの番号や矢印と重なっている番号を、矢印の根元にくっつけたまま、空いている向きへ回して重ならないようにします（今表示している図で。手で動かした番号は動かしません。Ctrl+Z で戻せます）">番号の重なりをよける</button>
           <button id="mapLabelResetAll" class="hidden" title="手で動かした番号を、全部、矢印の根元にくっついた最初の位置に戻します">番号を全部戻す</button>
           <button id="overlayReset" title="方位記号とスケールバーを、最初の位置に戻します">方位・スケールを戻す</button>
+          <span class="pos-order" title="写真の場所をもとに、番号を 1 から振り直します（ファイル名は変えません。Ctrl+Z で戻せます）"><select class="pos-order-mode">
+            <option value="route-n">道や川に沿って（北か西の端から）</option><option value="route-s">道や川に沿って（南か東の端から）</option>
+            <option value="ns">北から南へ</option><option value="sn">南から北へ</option><option value="we">西から東へ</option><option value="ew">東から西へ</option>
+          </select><button class="pos-order-go">位置の順に番号を振る</button></span>
           <button class="order-reset hidden">番号をファイル名の順に戻す</button>
         </div>
       </div>
@@ -562,6 +568,10 @@
           <label class="inline" title="写真が多いときに、Word ファイルを写真の枚数ごとに分けます。番号は通しのまま、平面図は 1 つ目のファイルに入れます">分ける <select id="docxSplit"><option value="0">分けない</option><option value="10">10 枚ごと</option><option value="20">20 枚ごと</option><option value="30">30 枚ごと</option><option value="50">50 枚ごと</option><option value="100">100 枚ごと</option></select></label>
         </span>
         <span id="ledgerCount" class="muted"></span>
+        <span class="pos-order" title="写真の場所をもとに、番号を 1 から振り直します（ファイル名は変えません。Ctrl+Z で戻せます）"><select class="pos-order-mode">
+            <option value="route-n">道や川に沿って（北か西の端から）</option><option value="route-s">道や川に沿って（南か東の端から）</option>
+            <option value="ns">北から南へ</option><option value="sn">南から北へ</option><option value="we">西から東へ</option><option value="ew">東から西へ</option>
+          </select><button class="pos-order-go">位置の順に番号を振る</button></span>
         <button class="order-reset hidden">番号をファイル名の順に戻す</button>
       </div>
       <details class="opts"><summary>Word の設定</summary>
@@ -5832,6 +5842,81 @@ document.addEventListener('click', e => {
   renderMapAll();
   renderLedger();
   scheduleSave();
+});
+
+/* ----- 写真の場所の順に番号を振る ----- */
+// 平面の座標（m）にした点の並びを、道や川に沿うような 1 本の道すじにする（近い順につないでから、交差をほどく）
+function routeOrder(pts) {
+  const n = pts.length;
+  if (n < 3) return pts.map((_, i) => i);
+  const d = (a, b) => Math.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1]);
+  // いちばん広がっている向きの端の点から始める
+  const cx = pts.reduce((a, p) => a + p[0], 0) / n, cy = pts.reduce((a, p) => a + p[1], 0) / n;
+  let sxx = 0, syy = 0, sxy = 0;
+  pts.forEach(([x, y]) => { sxx += (x - cx) ** 2; syy += (y - cy) ** 2; sxy += (x - cx) * (y - cy); });
+  const ang = Math.atan2(2 * sxy, sxx - syy) / 2, ux = Math.cos(ang), uy = Math.sin(ang);
+  let start = 0;
+  pts.forEach(([x, y], i) => { if (x * ux + y * uy < pts[start][0] * ux + pts[start][1] * uy) start = i; });
+  // 近い順につなぐ
+  const used = new Array(n).fill(false), path = [start];
+  used[start] = true;
+  for (let k = 1; k < n; k++) {
+    const last = path[k - 1];
+    let best = -1;
+    for (let j = 0; j < n; j++) if (!used[j] && (best < 0 || d(last, j) < d(last, best))) best = j;
+    path.push(best); used[best] = true;
+  }
+  // 2-opt（両端は開いた道すじ）：2 本の線を入れかえると短くなるところを、なくなるまで入れかえる
+  for (let improved = true, guard = 0; improved && guard < 50; guard++) {
+    improved = false;
+    for (let i = 0; i < n - 1; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const a = path[i], b = path[i + 1], c = path[j], e = j + 1 < n ? path[j + 1] : null;
+        const before = d(a, b) + (e != null ? d(c, e) : 0), after = d(a, c) + (e != null ? d(b, e) : 0);
+        if (after < before - 1e-6) { path.splice(i + 1, j - i, ...path.slice(i + 1, j + 1).reverse()); improved = true; }
+      }
+    }
+    // 始まりの端も入れかえてみる（先頭から j までを逆にする）
+    for (let j = 1; j < n - 1; j++) {
+      if (d(path[0], path[j + 1]) < d(path[j], path[j + 1]) - 1e-6) { path.splice(0, j + 1, ...path.slice(0, j + 1).reverse()); improved = true; }
+    }
+  }
+  return path;
+}
+function orderByPosition(mode) {
+  const used = byNumber(), geo = used.filter(p => p.lat != null), nogeo = used.filter(p => p.lat == null);
+  if (geo.length < 2) return '位置の記録がある写真が 2 枚以上ないので、並べ替えられません。';
+  const lat0 = geo.reduce((a, p) => a + p.lat, 0) / geo.length;
+  const kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110574;
+  const pts = geo.map(p => [p.lon * kx, p.lat * ky]); // x は東へ、y は北へ
+  let order;
+  if (mode === 'route-n' || mode === 'route-s') {
+    order = routeOrder(pts).map(i => geo[i]);
+    // 始まりを決める：南北に長ければ北（南）の端、東西に長ければ西（東）の端から
+    const a = order[0], b = order[order.length - 1];
+    const ns = Math.abs(a.lat - b.lat) * ky >= Math.abs(a.lon - b.lon) * kx;
+    const startIsA = ns ? a.lat >= b.lat : a.lon <= b.lon; // a が北（西）の端か
+    if (startIsA !== (mode === 'route-n')) order.reverse();
+  } else {
+    const key = { ns: p => -p.lat, sn: p => p.lat, we: p => p.lon, ew: p => -p.lon }[mode];
+    order = [...geo].sort((a, b) => key(a) - key(b) || a.no - b.no); // 同じ場所なら今の順のまま
+  }
+  [...order, ...nogeo].forEach((p, i) => { p.seq = i + 1; });
+  assignNumbers();
+  renderMapAll();
+  renderLedger();
+  scheduleSave();
+  return null;
+}
+document.addEventListener('click', e => {
+  if (!e.target.classList.contains('pos-order-go')) return;
+  const sel = e.target.parentNode.querySelector('.pos-order-mode'), msgId = e.target.closest('#tab-ledger') ? 'docxMsg' : 'mapMsg';
+  const err = orderByPosition(sel.value);
+  if (err) return showMsg(msgId, err, 'warn');
+  const nogeo = byNumber().filter(p => p.lat == null).length;
+  showMsg(msgId, `写真の場所の順（${sel.selectedOptions[0].textContent}）に、番号を 1 から振り直しました。` +
+    (nogeo ? `位置の記録がない写真 ${nogeo} 枚は、最後の番号にしました。` : '') +
+    'ファイル名は変えていません（合わせるときは「番号を詰める」）。Ctrl+Z で元に戻せます。', 'ok');
 });
 
 /* ===== 写真を大きく見る（地図の矢印・番号、一覧の小さな写真をクリックしたとき）===== */
