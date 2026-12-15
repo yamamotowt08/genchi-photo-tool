@@ -2216,16 +2216,11 @@ function fitScale(r) {
   const need = Math.max(wm / PAPER_W_M, hm / PAPER_H_M) * 0.999;
   return SCALES.find(S => S >= need) || SCALES[SCALES.length - 1];
 }
-// 分割図の縮尺は、全部の図でそろえる（「範囲に合わせる」のときは、描いた範囲がどれも入る縮尺）
+// 分割図の縮尺は、全部の図でそろえる（「範囲に合わせる」のときは、描いた範囲がどれも入る縮尺）。
+// 描いた範囲はそのまま分割図にする（小さく描いた図は、紙に少し小さく入る）
 function computeSheets() {
   const S = scaleSheetFixed() || (sheetList.length ? Math.max(...sheetList.map(fitScale)) : null);
-  sheets = sheetList.map(r => {
-    const sh = { center: [(r.s + r.n) / 2, (r.w + r.e) / 2], S, src: r };
-    // 描いた範囲は、実際に印刷される枠（縮尺と紙で決まる大きさ）にそろえる。画面の四角を 1 つだけにするため
-    const b = sheetBounds(sh);
-    Object.assign(r, { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() });
-    return sh;
-  });
+  sheets = sheetList.map(r => ({ center: [(r.s + r.n) / 2, (r.w + r.e) / 2], S, src: r }));
 }
 // 分割図として実際に印刷される範囲（中心と縮尺から決まる、平面図の紙の枠）
 function sheetBounds(sh) {
@@ -2235,7 +2230,24 @@ function sheetBounds(sh) {
 }
 // 分割図の名前。付けていなければ「1」「2」…（番号）
 const sheetTitle = i => (sheetList[i] && (sheetList[i].title || '').trim()) || String(i + 1);
-const sheetRects = () => sheets.map((sh, i) => ({ bounds: sheetBounds(sh), label: sheetTitle(i) }));
+// 縮尺を決めてあって、描いた範囲が紙に入りきらないときのお知らせ
+const sheetFitWarn = i => sheets[i] && fitScale(sheets[i].src) > sheets[i].S
+  ? `この範囲は、縮尺 ${fmtScale(sheets[i].S)} の紙（${planPaper().name}）に入りきらないので、入る所だけを分割図にします。` : '';
+// 分割図として印刷される範囲：描いた範囲（縮尺を決めてあって紙に入りきらないときは、紙に入る所まで）
+function sheetPrintBounds(i) {
+  const sh = sheets[i], r = sh.src, fb = sheetBounds(sh);
+  return L.latLngBounds([Math.max(r.s, fb.getSouth()), Math.max(r.w, fb.getWest())], [Math.min(r.n, fb.getNorth()), Math.min(r.e, fb.getEast())]);
+}
+const sheetRects = () => sheets.map((sh, i) => ({ bounds: sheetPrintBounds(i), label: sheetTitle(i) }));
+// 分割図を表示しているとき、印刷する範囲（描いた範囲）を画面の px で返す。紙いっぱいなら null
+function sheetCropBox() {
+  if (!sheetIdx || !sheets[sheetIdx - 1]) return null;
+  const size = map.getSize(), b = sheetPrintBounds(sheetIdx - 1);
+  const a = map.latLngToContainerPoint(b.getNorthWest()), c = map.latLngToContainerPoint(b.getSouthEast());
+  const x0 = Math.max(0, Math.floor(a.x)), y0 = Math.max(0, Math.floor(a.y)), x1 = Math.min(size.x, Math.ceil(c.x)), y1 = Math.min(size.y, Math.ceil(c.y));
+  if (x1 - x0 >= size.x - 2 && y1 - y0 >= size.y - 2) return null;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
 // 範囲を、中心が [lat, lon] になるようにずらす
 function moveSheetTo(r, lat, lon) {
   const dLat = lat - (r.s + r.n) / 2, dLon = lon - (r.w + r.e) / 2;
@@ -2248,9 +2260,18 @@ function drawSheetRects() {
   if (!map) return;
   if (!rectLayer) rectLayer = L.layerGroup().addTo(map);
   rectLayer.clearLayers();
-  if (sheetIdx !== 0) return;
+  if (sheetIdx !== 0) {
+    // 分割図を見ているときは、印刷しない所（描いた範囲の外）を暗くする
+    if (sheets[sheetIdx - 1]) {
+      const pb = sheetPrintBounds(sheetIdx - 1);
+      L.polygon([[[-85, -179.9], [-85, 179.9], [85, 179.9], [85, -179.9]], [[pb.getSouth(), pb.getWest()], [pb.getNorth(), pb.getWest()], [pb.getNorth(), pb.getEast()], [pb.getSouth(), pb.getEast()]]],
+        { stroke: false, fillColor: '#000', fillOpacity: 0.3, interactive: false }).addTo(rectLayer);
+      L.rectangle(pb, { color: '#0050d0', weight: 2, fill: false, interactive: false }).addTo(rectLayer);
+    }
+    return;
+  }
   sheets.forEach((sh, i) => {
-    const fb = sheetBounds(sh), r = sh.src;
+    const fb = sheetPrintBounds(i), r = sh.src;
     const shift = (b, d) => [[b[0][0] + d[0], b[0][1] + d[1]], [b[1][0] + d[0], b[1][1] + d[1]]];
     const fbA = [[fb.getSouth(), fb.getWest()], [fb.getNorth(), fb.getEast()]];
     // 分割図の範囲（印刷される枠）。描いた範囲もこの枠にそろえてあるので、四角は 1 つだけ
@@ -2305,11 +2326,12 @@ function drawSheetRects() {
     }));
     // 四隅のつまみ。つまみをドラッグすると、反対側の角を止めたまま形を変えられる
     [['n', 'w'], ['n', 'e'], ['s', 'e'], ['s', 'w']].forEach(([v, h]) => {
-      const opp = [v === 'n' ? r.s : r.n, h === 'w' ? r.e : r.w]; // 動かさない反対側の角
-      const corner = L.marker([r[v], r[h]], { draggable: true, keyboard: false, zIndexOffset: 6000,
+      const R4 = { s: fb.getSouth(), w: fb.getWest(), n: fb.getNorth(), e: fb.getEast() };
+      const opp = [v === 'n' ? R4.s : R4.n, h === 'w' ? R4.e : R4.w]; // 動かさない反対側の角
+      const corner = L.marker([R4[v], R4[h]], { draggable: true, keyboard: false, zIndexOffset: 6000,
         icon: L.divIcon({ className: `sheet-corner ${(v === 'n') === (h === 'w') ? 'nwse' : 'nesw'}`, iconSize: [12, 12], iconAnchor: [6, 6],
           html: '<span title="ドラッグで範囲の形を変えられます"></span>' }) }).addTo(rectLayer);
-      corner.at = [r[v], r[h]];
+      corner.at = [R4[v], R4[h]];
       corners.push(corner);
       corner.on('drag', () => { rect.setBounds([opp, corner.getLatLng()]); grips[0].setBounds([opp, corner.getLatLng()]); });
       corner.on('dragend', () => {
@@ -2322,9 +2344,7 @@ function drawSheetRects() {
         Object.assign(r, { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() });
         refreshSheets();
         scheduleSave();
-        showMsg('mapMsg', scaleSheetFixed()
-          ? `分割図の大きさは「分割図の縮尺」（${fmtScale(sheets[i].S)}）で決まるので、分割図「${sheetTitle(i)}」は、囲んだ範囲のまん中に動かしました。大きさを変えるときは「分割図の縮尺」を変えてください。`
-          : `分割図「${sheetTitle(i)}」の範囲を変えました（縮尺は、すべての分割図で ${fmtScale(sheets[i].S)}）。`, 'ok');
+        showMsg('mapMsg', `分割図「${sheetTitle(i)}」の範囲を変えました（縮尺は、すべての分割図で ${fmtScale(sheets[i].S)}）。` + sheetFitWarn(i), sheetFitWarn(i) ? 'warn' : 'ok');
       });
     });
   });
@@ -2393,6 +2413,7 @@ function onFigureMoved() {
   if (sheetIdx > 0 && sh && (Math.abs(c.lat - sh.center[0]) > 1e-7 || Math.abs(c.lng - sh.center[1]) > 1e-7)) {
     moveSheetTo(sh.src, c.lat, c.lng);
     sh.center = [c.lat, c.lng];
+    drawSheetRects();
   }
   updateScaleInfo();
 }
@@ -2444,7 +2465,7 @@ function finishDraw(latlng) {
   refreshSheets();
   scheduleSave();
   const sh = sheets[sheets.length - 1];
-  showMsg('mapMsg', `分割図「${sheetTitle(sheets.length - 1)}」（縮尺 ${fmtScale(sh.S)}）を追加しました。`, 'ok');
+  showMsg('mapMsg', `分割図「${sheetTitle(sheets.length - 1)}」を追加しました（縮尺は、すべての分割図で ${fmtScale(sh.S)}）。` + sheetFitWarn(sheets.length - 1), sheetFitWarn(sheets.length - 1) ? 'warn' : 'ok');
 }
 $('sheetDraw').onclick = () => drawing ? endDraw() : startDraw();
 window.addEventListener('mouseup', () => { if (drawing && drawStart) finishDraw(null); });
@@ -2543,6 +2564,11 @@ function renderGallery() {
     if (!w) return;
     if (m.layerKey !== lkey) { if (m.layer) mm.removeLayer(m.layer); m.layer = makeBaseLayer(key).addTo(mm); m.layerKey = lkey; }
     mm.setView(sh.center, zoomForScaleW(sh.S, sh.center[0], w), { animate: false });
+    // 印刷しない所（描いた範囲の外）を暗くする
+    if (m.mask) mm.removeLayer(m.mask);
+    const pb = sheetPrintBounds(i);
+    m.mask = L.polygon([[[-85, -179.9], [-85, 179.9], [85, 179.9], [85, -179.9]], [[pb.getSouth(), pb.getWest()], [pb.getNorth(), pb.getWest()], [pb.getNorth(), pb.getEast()], [pb.getSouth(), pb.getEast()]]],
+      { stroke: false, fillColor: '#000', fillOpacity: 0.3, interactive: false }).addTo(mm);
     // 矢印と番号は、印刷したときと同じ割合の大きさで描く
     const f = w / mainW, inside = [];
     // 重ねた図形も、印刷したときと同じ割合の太さで描く
@@ -3057,30 +3083,55 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
     if (img) ctx.drawImage(img, (pt.x + o.dx) * k - ls / 2, (pt.y + o.dy) * k - ls / 2, ls, ls);
   }
 
-  // 方位記号とスケールバー（画面で置いた位置に）
-  const np = northPx(size);
-  drawNorth(ctx, np.x * k, np.y * k, k);
-  const sp = scalePx(size);
-  drawScaleGroup(ctx, k, sp.left, sp.bottom, mppAt(z, map.getCenter().lat), opts.scale ? `縮尺 ${fmtScale(opts.scale)}（${planPaper().name}）` : '');
+  // 方位記号とスケールバー（画面で置いた位置に）。opts.crop（画面の px の四角）があれば、その四角の中に置いて切り出す
+  const box = opts.crop || { x: 0, y: 0, w: size.x, h: size.y }, bsize = { x: box.w, y: box.h };
+  const np = northPx(bsize);
+  drawNorth(ctx, (box.x + np.x) * k, (box.y + np.y) * k, k);
+  const mpp = mppAt(z, map.getCenter().lat), scaleText = opts.scale ? `縮尺 ${fmtScale(opts.scale)}（${planPaper().name}）` : '';
   // 出典（背景図だけのときは出さない）
   const base = creditOf($('mapLayer').value), credit = bridgeOn() ? (base ? `${base}、${BRIDGE_CREDIT}` : `出典：${BRIDGE_CREDIT}`) : base;
-  if (!credit) return c;
+  const wrap = (text, maxW) => {
+    const out = [];
+    let line = '';
+    for (const ch of text) {
+      if (line && ctx.measureText(line + ch).width > maxW) { out.push(line); line = ''; }
+      line += ch;
+    }
+    out.push(line);
+    return out;
+  };
+  if (opts.crop) {
+    // 描いた範囲で切り出した図：地図が小さいので、縮尺・スケールバー・出典は、地図の下の帯に出す（地図にかぶらないように）
+    const cw = Math.round(box.w * k), ch = Math.round(box.h * k);
+    ctx.font = `${11 * k}px sans-serif`;
+    const cl = credit ? wrap(credit, cw - 12 * k) : [];
+    const c2 = document.createElement('canvas');
+    const gh = scaleText ? 70 : 40; // 縮尺の文字とスケールバーの高さ（画面の px）
+    c2.width = cw; c2.height = ch + Math.round(gh * k + (cl.length ? cl.length * 15 * k + 6 * k : 0));
+    const x2 = c2.getContext('2d');
+    x2.fillStyle = '#fff'; x2.fillRect(0, 0, c2.width, c2.height);
+    x2.drawImage(c, box.x * k, box.y * k, cw, ch, 0, 0, cw, ch); // 描いた範囲だけ（下の帯には地図を出さない）
+    x2.strokeStyle = '#888'; x2.lineWidth = 1 * k; x2.strokeRect(0.5 * k, 0.5 * k, cw - 1 * k, ch - 1 * k);
+    drawScaleGroup(x2, k, 0, box.h + gh - 4, mpp, scaleText);
+    x2.font = `${11 * k}px sans-serif`; x2.fillStyle = '#333'; x2.textBaseline = 'middle';
+    cl.forEach((t, i) => x2.fillText(t, 6 * k, ch + gh * k + 15 * k * (i + 0.5)));
+    return c2;
+  }
+  const sp = scalePx(bsize);
+  drawScaleGroup(ctx, k, box.x + sp.left, box.y + sp.bottom, mpp, scaleText);
+  const cropped = () => c;
+  if (!credit) return cropped();
+  const RX = (box.x + box.w) * k, BY = (box.y + box.h) * k;
   ctx.font = `${11 * k}px sans-serif`;
   // 長い出典（貼った地図など）は、左下のスケールバーにかからないよう、図の横幅の 6 割で折り返す
-  const maxW = W * 0.6, lines = [];
-  let line = '';
-  for (const ch of credit) {
-    if (line && ctx.measureText(line + ch).width > maxW) { lines.push(line); line = ''; }
-    line += ch;
-  }
-  lines.push(line);
+  const lines = wrap(credit, box.w * k * 0.6);
   const tw = Math.max(...lines.map(t => ctx.measureText(t).width)), lh = 15 * k, bh = lines.length * lh + 7 * k;
   ctx.fillStyle = 'rgba(255,255,255,.85)';
-  ctx.fillRect(W - tw - 16 * k, H - bh, tw + 16 * k, bh);
+  ctx.fillRect(RX - tw - 16 * k, BY - bh, tw + 16 * k, bh);
   ctx.fillStyle = '#333';
   ctx.textBaseline = 'middle';
-  lines.forEach((t, i) => ctx.fillText(t, W - tw - 8 * k, H - bh + 3.5 * k + lh * (i + 0.5)));
-  return c;
+  lines.forEach((t, i) => ctx.fillText(t, RX - tw - 8 * k, BY - bh + 3.5 * k + lh * (i + 0.5)));
+  return cropped();
 }
 function drawNorth(ctx, x, y, k) {
   ctx.save();
@@ -3132,7 +3183,7 @@ $('mapPng').onclick = async () => {
   $('mapPng').disabled = true;
   showMsg('mapMsg', '位置図の画像を作っています…');
   try {
-    const blob = await canvasBlob(await renderMapCanvas(true, { scale: figScale(), rects: sheetIdx === 0 ? sheetRects() : [] }), 'image/png');
+    const blob = await canvasBlob(await renderMapCanvas(true, { scale: figScale(), rects: sheetIdx === 0 ? sheetRects() : [], crop: sheetCropBox() }), 'image/png');
     if (target) {
       const w = await target.createWritable(); await w.write(blob); await w.close();
       showMsg('mapMsg', `「${target.name}」を保存しました。`, 'ok');
@@ -6286,7 +6337,8 @@ async function buildDocx(pages, entries, layout = { rows: 3, cols: 1, plan: PAPE
   const mapId = `rIdMap${pi}`, mapDoc = 900000 + pi, brk = pi ? '<w:pageBreakBefore/>' : '';
   zip.file(`word/media/map${pi + 1}.png`, mapImg.blob);
   rels.push(`<Relationship Id="${mapId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/map${pi + 1}.png"/>`);
-  let mw = PP.mapW, mh = Math.round(mw * mapImg.h / mapImg.w);
+  // 分割図を描いた範囲で切り出したときは、縮尺をそろえるため、紙の横幅より小さく入れる
+  let mw = Math.round(PP.mapW * Math.min(1, mapImg.frac || 1)), mh = Math.round(mw * mapImg.h / mapImg.w);
   if (mh > PP.mapH) { mh = PP.mapH; mw = Math.round(mh * mapImg.w / mapImg.h); }
   if (!marks.length) {
     body += `<w:p><w:pPr>${brk}<w:jc w:val="center"/></w:pPr><w:r>${drawingXml(mapId, mw * TW, mh * TW, mapDoc, pg.caption)}</w:r></w:p>`;
@@ -6421,18 +6473,19 @@ async function labelPng(no) {
 // 今表示している図の位置図を 1 枚作る
 async function renderFigurePage(asShapes, caption) {
   // 全体図には、分割図の範囲を黒い枠と番号で入れる
-  const mc = await renderMapCanvas(!asShapes, { scale: figScale(), rects: sheetIdx === 0 ? sheetRects() : [] });
-  // 図形で入れるときは、画面上の位置と大きさを地図の横幅に対する割合で渡す
-  const size = map.getSize();
-  const marks = [];
+  // 分割図は、描いた範囲だけを切り出す（縮尺はそのままなので、Word では紙の横幅より小さく入る）
+  const size = map.getSize(), crop = sheetCropBox(), box = crop || { x: 0, y: 0, w: size.x, h: size.y };
+  const mc = await renderMapCanvas(!asShapes, { scale: figScale(), rects: sheetIdx === 0 ? sheetRects() : [], crop });
+  // 図形で入れるときは、画面上の位置と大きさを、図（切り出した四角）の横幅に対する割合で渡す
+  const marks = [], W = box.w, X = v => (v - box.x) / W, Y = v => (v - box.y) / W;
   if (asShapes) for (const p of byNumber().filter(q => q.lat != null)) {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p), g = leaderLine(p, o);
-    if (pt.x < 0 || pt.y < 0 || pt.x > size.x || pt.y > size.y) continue; // この図の外の写真は載せない（Word で図の外にはみ出さないように）
-    marks.push({ no: p.no, dir: norm360(p.dir), gap: arrowGap(), ax: pt.x / size.x, ay: pt.y / size.x, lx: (pt.x + o.dx) / size.x, ly: (pt.y + o.dy) / size.x,
-      as: arrowScale() / size.x, ls: labelScale() / size.x, labelPng: await labelPng(p.no),
-      leader: g && { x1: (pt.x + g.x1) / size.x, y1: (pt.y + g.y1) / size.x, x2: (pt.x + g.x2) / size.x, y2: (pt.y + g.y2) / size.x, w: leaderW().line / size.x } });
+    if (pt.x < box.x || pt.y < box.y || pt.x > box.x + box.w || pt.y > box.y + box.h) continue; // この図の外の写真は載せない（Word で図の外にはみ出さないように）
+    marks.push({ no: p.no, dir: norm360(p.dir), gap: arrowGap(), ax: X(pt.x), ay: Y(pt.y), lx: X(pt.x + o.dx), ly: Y(pt.y + o.dy),
+      as: arrowScale() / W, ls: labelScale() / W, labelPng: await labelPng(p.no),
+      leader: g && { x1: X(pt.x + g.x1), y1: Y(pt.y + g.y1), x2: X(pt.x + g.x2), y2: Y(pt.y + g.y2), w: leaderW().line / W } });
   }
-  return { img: { blob: await canvasBlob(mc, 'image/png'), w: mc.width, h: mc.height }, marks, caption };
+  return { img: { blob: await canvasBlob(mc, 'image/png'), w: mc.width, h: mc.height, frac: box.w / size.x }, marks, caption };
 }
 // 分割図を描いていないときに、Word に入れる分割図を自動で決める（全体図を表示した状態で呼ぶ）。
 // 全体図で矢印と番号が詰まっている（近すぎる写真がある）か、全体図の外に写真があるときだけ、
@@ -6467,7 +6520,7 @@ function autoDocxSheets() {
 // 縮尺が決まっていて全部入っていれば、そのまま。入らないときや「自由」のときは、全部入るいちばん詳しいきりのいい縮尺にする
 function fitOverallForDocx(withFrames) {
   const pts = byNumber().filter(p => p.lat != null).map(p => [p.lat, p.lon]);
-  if (withFrames) sheets.forEach(sh => { const b = sheetBounds(sh); pts.push([b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()]); });
+  if (withFrames) sheets.forEach((sh, i) => { const b = sheetPrintBounds(i); pts.push([b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()]); });
   if (!pts.length) return;
   // 下には縮尺・スケールバーと出典が出るので、下は広めにあける
   const size = map.getSize(), M = Math.min(60, size.x * 0.06, size.y * 0.06), MB = M + Math.min(50, size.y * 0.08);
