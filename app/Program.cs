@@ -140,7 +140,9 @@ namespace GenchiPhotoTool
                 core.DocumentTitleChanged += (s, e) => Text = string.IsNullOrEmpty(core.DocumentTitle) ? Program.Title : core.DocumentTitle;
                 core.WebMessageReceived += (s, e) => OnWebMessage(core, e);
 
-                core.Navigate("https://" + Host + "/" + Uri.EscapeDataString(ToolName));
+                // アドレスに版を付けて開く。同じアドレスのままだと、EXE を新しくしても、WebView2 が前に読んだ古いツールを
+                // 覚えていて（キャッシュ）、そちらを出してしまうことがあるため
+                core.Navigate("https://" + Host + "/" + Uri.EscapeDataString(ToolName) + "?v=" + Uri.EscapeDataString(Application.ProductVersion));
             }
             catch (WebView2RuntimeNotFoundException)
             {
