@@ -130,6 +130,8 @@
   .sheet-corner.nwse { cursor: nwse-resize; }
   .sheet-corner.nesw { cursor: nesw-resize; }
   .sheet-corner span { display: block; width: 100%; height: 100%; }
+  .sheet-del { background: none; border: none; }
+  .sheet-del button { width: 22px; height: 22px; padding: 0; line-height: 20px; font-size: 15px; font-weight: 700; color: #fff; background: #c62828; border: 1px solid #fff; border-radius: 4px; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
   .sheet-handle span { position: absolute; left: 2px; top: 2px; white-space: nowrap; font-weight: 700; font-size: 13px; cursor: move;
     color: #fff; background: #0050d0; padding: 1px 7px; border-radius: 3px; }
   #map.drawing, #map.drawing .leaflet-interactive { cursor: crosshair; }
@@ -2282,12 +2284,17 @@ function drawSheetRects() {
     grips.forEach(g => g.bindTooltip('ドラッグで枠ごと動かせます', { sticky: true, direction: 'top', offset: [0, -8] }));
     const handle = L.marker(fb.getNorthWest(), { draggable: true, keyboard: false, zIndexOffset: 5000,
       icon: L.divIcon({ className: 'sheet-handle', html: `<span title="ドラッグで枠ごと動かせます">${esc(sheetTitle(i))}</span>`, iconSize: [0, 0] }) }).addTo(rectLayer);
+    // 右上の ×：この分割図を消す
+    const del = L.marker(fb.getNorthEast(), { keyboard: false, zIndexOffset: 5500,
+      icon: L.divIcon({ className: 'sheet-del', html: `<button type="button" title="分割図「${esc(sheetTitle(i))}」を消します">×</button>`, iconSize: [22, 22], iconAnchor: [30, -6] }) }).addTo(rectLayer);
+    del.on('click', () => deleteSheet(i));
     const corners = [];
     // 四角ごとずらして見せる（d は緯度・経度のずれ）
     const showShift = d => {
       rect.setBounds(shift(fbA, d));
       grips[0].setBounds(shift(fbA, d));
       corners.forEach(c => c.setLatLng([c.at[0] + d[0], c.at[1] + d[1]]));
+      del.setLatLng([fb.getNorth() + d[0], fb.getEast() + d[1]]);
     };
     const finishShift = d => {
       if (Math.abs(d[0]) < 1e-9 && Math.abs(d[1]) < 1e-9) return;
@@ -2348,6 +2355,15 @@ function drawSheetRects() {
       });
     });
   });
+}
+// 分割図を 1 つ消す（地図の四角の右上の ×、または下の一覧の「削除」）。Ctrl+Z で戻せる
+function deleteSheet(i) {
+  if (!sheetList[i] || !confirm(`分割図「${sheetTitle(i)}」を消します。よろしいですか？（Ctrl+Z で戻せます）`)) return;
+  sheetList.splice(i, 1);
+  if (sheetIdx) showFigure(0);
+  refreshSheets();
+  scheduleSave();
+  showMsg('mapMsg', '分割図を消しました（Ctrl+Z で戻せます）。番号は 1 から振り直しました。', 'ok');
 }
 function refreshSheets() {
   if (!map) return;
@@ -2547,13 +2563,7 @@ function renderGallery() {
         doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false, zoomSnap: 0, maxZoom: 20 });
       minis.push({ map: mm, layerKey: null, layer: null, marks: L.layerGroup().addTo(mm), frame: null, gis: null, gisKey: null });
       card.querySelector('.gal-open').onclick = () => { showFigure(i + 1); $('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
-      card.querySelector('.gal-del').onclick = () => {
-        if (!confirm(`分割図「${sheetTitle(i)}」を消します。よろしいですか？`)) return;
-        sheetList.splice(i, 1);
-        if (sheetIdx) showFigure(0);
-        refreshSheets();
-        scheduleSave();
-      };
+      card.querySelector('.gal-del').onclick = () => deleteSheet(i);
     });
   }
   const key = $('mapLayer').value, lkey = key + (LAYERS[key].bg ? ':' + bgVer : '') + (LAYERS[key].q && qmap ? ':' + qmap.url + ':' + qmap.tile : ''), mainW = map.getSize().x || 1;
