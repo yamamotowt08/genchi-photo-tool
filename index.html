@@ -214,6 +214,9 @@ if (typeof exports === 'object' && typeof module === 'object') {
   .sheet-handle span { position: absolute; left: 2px; top: 2px; white-space: nowrap; font-weight: 700; font-size: 13px; cursor: move;
     color: #fff; background: #0050d0; padding: 1px 7px; border-radius: 3px; }
   #map.drawing, #map.drawing .leaflet-interactive { cursor: crosshair; }
+  /* 範囲を描いている間は、矢印・番号・橋の名前・図形などをつかまないようにし、薄く出す（番号が多くても、その上から描けるように） */
+  #map.drawing .leaflet-marker-pane, #map.drawing .leaflet-marker-pane *, #map.drawing .leaflet-overlay-pane * { pointer-events: none !important; }
+  #map.drawing .leaflet-marker-pane { opacity: .35; }
   #sheetDraw.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
   .gal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
   .gal-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
@@ -715,7 +718,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.46.0';
+const TOOL_VERSION = '1.47.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -2540,7 +2543,7 @@ function startDraw() {
   $('map').classList.add('drawing');
   $('sheetDraw').classList.add('on');
   $('sheetDraw').textContent = '描くのをやめる';
-  showMsg('mapMsg', '全体図の上で、分割図にしたい範囲をドラッグして四角で囲んでください。');
+  showMsg('mapMsg', '全体図の上で、分割図にしたい範囲をドラッグして四角で囲んでください（描いている間は、矢印と番号を薄くし、その上からでも描けます）。');
 }
 function endDraw() {
   drawing = false; drawStart = null;
