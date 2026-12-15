@@ -485,8 +485,8 @@
       </div>
       <div class="tool-box hidden" data-box="bg">
         <div class="map-tools">
-          <button id="bgAdd">背景図を読み込む</button>
-          <input type="file" id="bgFile" class="hidden" multiple accept=".dxf,.pdf,.jpg,.jpeg,.png,.tif,.tiff,.jgw,.pgw,.tfw,.jpgw,.pngw,.tifw,.wld,.prj">
+          <button id="bgAdd" title="DXF・PDF・JPEG・PNG・TIFF（ワールドファイル付きも）の図面のほか、SHP（.shp・.shx・.dbf・.prj をまとめて、または ZIP）も選べます。SHP は「GIS」に重ねて表示します">背景図を読み込む</button>
+          <input type="file" id="bgFile" class="hidden" multiple accept=".dxf,.pdf,.jpg,.jpeg,.png,.tif,.tiff,.jgw,.pgw,.tfw,.jpgw,.pngw,.tifw,.wld,.prj,.shp,.shx,.dbf,.cpg,.zip">
           <input type="file" id="bgWorldFile" class="hidden" multiple accept=".jgw,.pgw,.tfw,.jpgw,.pngw,.tifw,.wld,.prj">
           <span id="bgName" class="sub"></span>
         </div>
@@ -5164,7 +5164,18 @@ async function restoreBg(handle) {
 
 /* ----- 操作 ----- */
 $('bgAdd').onclick = () => $('bgFile').click();
-$('bgFile').addEventListener('change', () => { const f = [...$('bgFile').files]; $('bgFile').value = ''; loadBgFiles(f); });
+$('bgFile').addEventListener('change', () => {
+  const f = [...$('bgFile').files];
+  $('bgFile').value = '';
+  // SHP（.shp・.shx・.dbf・.prj・.cpg、またはそれを入れた ZIP）は、GIS データとして地図に重ねる
+  const isDrawing = x => /\.(dxf|pdf|jpe?g|png|tiff?)$/i.test(x.name);
+  if (!f.some(isDrawing) && f.some(x => /\.(shp|shx|dbf|cpg|zip)$/i.test(x.name))) return loadGisFiles(f.map(x => fileItem(x)));
+  if (f.some(x => /\.(shp|zip)$/i.test(x.name))) {
+    loadGisFiles(f.filter(x => !isDrawing(x) && !WORLD_EXT.test(x.name)).map(x => fileItem(x)));
+    return loadBgFiles(f.filter(x => isDrawing(x) || WORLD_EXT.test(x.name) || (/\.prj$/i.test(x.name) && f.some(y => isDrawing(y) && y.name.replace(/\.[^.]+$/, '') === x.name.replace(/\.[^.]+$/, '')))));
+  }
+  loadBgFiles(f);
+});
 $('bgWorld').onclick = () => $('bgWorldFile').click();
 $('bgWorldFile').addEventListener('change', () => {
   const f = [...$('bgWorldFile').files];
