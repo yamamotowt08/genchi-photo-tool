@@ -463,7 +463,7 @@
         <label title="番号を矢印から離して置いたとき、矢印の根元と番号を細い線でつなぎます"><input type="checkbox" id="mapLeader" checked>引き出し線</label>
         <label class="color">番号の色<input type="color" id="mapLabelColor" value="#e60012" list="markColors"></label>
         <datalist id="markColors"><option value="#e60012"><option value="#0050d0"><option value="#00a040"><option value="#ff8c00"><option value="#ffd700"><option value="#9c27b0"><option value="#000000"><option value="#ffffff"></datalist>
-          <button id="mapLabelAvoid" title="重なっている矢印は短くし（撮った場所と向きは変えません）、重なっている番号は矢印の根元で空いている向きへ回すか、近くの空いている所へ離して引き出し線でつなぎます（今表示している図で。手で動かした番号は動かしません。Ctrl+Z で戻せます）">矢印と番号の重なりをよける</button>
+          <label title="拡大・縮小するたびに、その表示に合わせて、重なっている矢印は短くし（撮った場所と向きは変えません）、重なっている番号は空いている向きへ回すか、近くの空いている所へ離して引き出し線でつなぎます。Word の全体図・分割図も、図ごとによけます。手で動かした番号はそのままです"><input type="checkbox" id="mapAutoAvoid" checked>矢印と番号の重なりを自動でよける</label>
           <button id="mapLabelResetAll" class="hidden" title="動かした番号と、短くした矢印を、全部最初に戻します">番号と矢印を戻す</button>
           <button id="overlayReset" title="方位記号とスケールバーを、最初の位置に戻します">方位・スケールを戻す</button>
           <span class="pos-order" title="写真の場所をもとに、番号を 1 から振り直します（ファイル名は変えません。Ctrl+Z で戻せます）"><select class="pos-order-mode">
@@ -861,7 +861,7 @@ async function loadFolder(handle, opts = {}) {
       handle: entry, name: entry.name, ext: extOf(entry.name),
       date: ex.date || null, mtime: file.lastModified, gps: ex.gps || null,
       lat: st.lat ?? ex.gps?.lat ?? null, lon: st.lon ?? ex.gps?.lon ?? null,
-      dir: st.dir ?? ex.gps?.dir ?? 0, label: st.label ?? null, alen: st.alen ?? null,
+      dir: st.dir ?? ex.gps?.dir ?? 0, label: st.label ?? null, alen: null,
       use: st.use ?? ((st.inMap ?? true) && (st.inLedger ?? true)), desc: st.desc ?? '', seq: st.seq ?? null,
       rnOn: true, rnCustom: '', thumb: null, sig: `${file.size}-${file.lastModified}`,
     };
@@ -1141,6 +1141,7 @@ function scheduleSave() {
   if ($('mapLabelResetAll')) $('mapLabelResetAll').classList.toggle('hidden', !photos.some(p => p.label || p.alen));
   renderViewerInfo(); // 開いている写真の番号や説明を、今の内容にする
   if (typeof scheduleGallery === 'function') scheduleGallery();
+  if (typeof scheduleAuto === 'function') scheduleAuto();
   setStatus('保存待ち…');
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveProject, 800);
@@ -1475,10 +1476,22 @@ const arrowGap = () => +$('mapArrowGap').value || 0; // 矢印の根元を短く
 // 番号の位置（矢印の根元からのずれ、画面上の px）。動かしていなければ矢印の反対側に置く
 // 番号の丸の中心から、矢印の根元（撮った場所）までの距離（画面の px）。丸が根元の点にちょうど触れる距離
 const labelRadius = () => 4 * arrowScale() + 11 * labelScale();
-function labelOffset(p) {
-  if (p.label) return p.label;
+// 重なりを自動でよけた結果（写真 → { dx, dy, alen }）。今表示している図に合わせて、拡大・縮小のたびに作り直す
+let autoMain = new Map();
+const autoOn = () => $('mapAutoAvoid').checked;
+// A：自動でよけた結果（分割図の小さい図は、その図の結果を渡す。null なら使わない）
+function labelOffset(p, A = autoMain) {
+  if (p.label) return p.label; // 手で動かした番号
+  const a = A && autoOn() ? A.get(p) : null;
+  if (a && a.dx != null) return a;
   const t = norm360(p.dir) * Math.PI / 180, r = labelRadius();
   return { dx: -Math.sin(t) * r, dy: Math.cos(t) * r };
+}
+// 矢印の長さの割合（自動でよけて短くしたとき 1 より小さい）
+function arrowLen(p, A = autoMain) {
+  if (p.alen) return p.alen;
+  const a = A && autoOn() ? A.get(p) : null;
+  return (a && a.alen) || 1;
 }
 // 引き出し線：番号を最初の位置より矢印から離して置いたとき、矢印の根元の点から番号の丸のふちまで細い線を引く。
 // 撮った場所からの位置（画面の px）を返す。引かないときは null
@@ -1497,14 +1510,18 @@ const leaderW = () => ({ halo: 3.5 * labelScale(), line: 1.5 * labelScale() });
 // 空いている向きへ回す。回しても重なるときは、近くの空いている所へ離して置き、引き出し線で矢印とつなぐ
 // （引き出し線を使わない設定のときは、回すだけ）。手で動かした番号は動かさない。今表示している図で重ならないようにする。
 // 戻り値は { moved: 動かした数, far: そのうち離して引き出し線でつないだ数, left: まだ重なっている数 }
-function avoidLabelOverlaps() {
-  if (!map) return { moved: 0, far: 0, left: 0, shortened: 0 };
-  const as = arrowScale(), ls = labelScale(), R = 11.5 * ls, r = labelRadius(), size = map.getSize(), g = arrowGap();
+// m：地図（上の大きい地図か、分割図の小さい図）、f：字や矢印の大きさの倍率（小さい図のとき）。
+// 結果は Map（写真 → { dx, dy, alen }。dx・dy は大きい地図の px）。写真の場所・向き・手で動かした番号は変えない
+function computeAvoid(m = map, f = 1) {
+  const out = new Map();
+  if (!m) return out;
+  const as = arrowScale() * f, ls = labelScale() * f, R = 11.5 * ls, r = labelRadius() * f, size = m.getSize(), g = arrowGap();
   const items = byNumber().filter(p => p.lat != null).map(p => {
-    const pt = map.latLngToContainerPoint([p.lat, p.lon]), t = norm360(p.dir) * Math.PI / 180;
+    const pt = m.latLngToContainerPoint([p.lat, p.lon]), t = norm360(p.dir) * Math.PI / 180;
     const ux = Math.sin(t), uy = -Math.cos(t);
-    return { p, x: pt.x, y: pt.y, ux, uy, ang: norm360(p.dir), L: 1, half: 5 * as, base: Math.atan2(-uy, -ux), fixed: !!p.label, c: null };
+    return { p, x: pt.x, y: pt.y, ux, uy, ang: norm360(p.dir), L: p.alen || 1, lockL: !!p.alen, half: 5 * as, base: Math.atan2(-uy, -ux), fixed: !!p.label, c: null };
   });
+  if (items.length > 400) return out; // 写真がとても多いときは、時間がかかるのでしない
   // 矢印：根元の点の外側から矢じりの先まで（太さは白い縁と矢じりを少し含める）。L は長さの割合
   const segOf = (it, L = it.L) => [it.x + it.ux * (g + 4.5) * as, it.y + it.uy * (g + 4.5) * as, it.x + it.ux * Math.max(g + 8, 39 * L) * as, it.y + it.uy * Math.max(g + 8, 39 * L) * as];
   const segDist = (cx, cy, [x1, y1, x2, y2]) => {
@@ -1538,11 +1555,12 @@ function avoidLabelOverlaps() {
   const LENS = [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.45];
   const arrowCost = (it, L) => items.reduce((c, o) => o === it || !o.done ? c : c + arrowHit(it, o, L), 0);
   for (const it of items) {
+    if (it.lockL) { it.done = true; continue; }
     let best = { L: 1, c: arrowCost(it, 1) };
     for (const L of LENS) { const c = arrowCost(it, L); if (c < best.c - 0.01) best = { L, c }; if (c === 0) { best = { L, c }; break; } }
     // 自分を短くしても重なるときは、先に置いた相手の矢印を短くしてみる
     if (best.c > 0) for (const o of items) {
-      if (o === it || !o.done || !arrowHit(it, o, best.L)) continue;
+      if (o === it || !o.done || o.lockL || !arrowHit(it, o, best.L)) continue;
       for (const Lo of LENS) {
         if (Lo >= o.L) continue;
         const was = o.L; o.L = Lo;
@@ -1570,7 +1588,7 @@ function avoidLabelOverlaps() {
     return c;
   };
   // はじめは、今の位置（手で動かしたものはその位置、ほかは矢印の反対側）
-  for (const it of items) { const o = labelOffset(it.p); it.c = [it.x + o.dx, it.y + o.dy]; }
+  for (const it of items) { const o = labelOffset(it.p, null); it.c = [it.x + o.dx * f, it.y + o.dy * f]; }
   const radii = leaderOn() ? [1, 1.9, 2.8, 3.8, 5, 6.4] : [1];
   let moved = 0, far = 0;
   // 2 回くり返す（先に動かした番号の場所が決まると、あとの番号の空き場所も変わるため）
@@ -1592,7 +1610,6 @@ function avoidLabelOverlaps() {
       if (best && best.c < now - 0.01) {
         const wasFar = Math.hypot(it.c[0] - it.x, it.c[1] - it.y) > r + 3;
         it.c = [best.cx, best.cy];
-        it.p.label = { dx: Math.round(best.cx - it.x), dy: Math.round(best.cy - it.y) };
         if (!it.moved) { moved++; it.moved = true; }
         if (best.m > 1 && !wasFar) far++;
       }
@@ -1601,14 +1618,26 @@ function avoidLabelOverlaps() {
   // ③ ほかの写真の番号の上を通る矢印は、番号の手前で止まるように短くする（ほかの矢印と重ならない長さで）
   for (const it of items) {
     const hitsLabel = L => items.some(o => o !== it && o.c && segDist(o.c[0], o.c[1], segOf(it, L)) < R + it.half - 1);
-    if (!hitsLabel(it.L)) continue;
+    if (it.lockL || !hitsLabel(it.L)) continue;
     const L = LENS.find(x => x <= it.L && !hitsLabel(x) && arrowCost(it, x) <= arrowCost(it, it.L));
     if (L) { it.L = L; it.seg = segOf(it); }
   }
-  let shortened = 0;
-  for (const it of items) { const L = it.L < 1 ? it.L : null; if (L !== (it.p.alen ?? null)) it.p.alen = L; if (L) shortened++; }
-  const left = items.filter(it => cost(it, it.c[0], it.c[1]) > 0).length;
-  return { moved, far, left, shortened };
+  for (const it of items) {
+    if (it.fixed && it.lockL) continue;
+    const e = {};
+    if (!it.fixed && it.moved) { e.dx = (it.c[0] - it.x) / f; e.dy = (it.c[1] - it.y) / f; }
+    if (!it.lockL && it.L < 1) e.alen = it.L;
+    if (e.dx != null || e.alen) out.set(it.p, e);
+  }
+  return out;
+}
+// 上の大きい地図の重なりを、今の表示に合わせてよけ直す（拡大・縮小や、写真・設定を変えたあと）
+let autoTimer = null;
+function scheduleAuto() { clearTimeout(autoTimer); autoTimer = setTimeout(runAuto, 150); }
+function runAuto() {
+  if (!map || rendering) return;
+  autoMain = autoOn() ? computeAvoid(map, 1) : new Map();
+  markers.forEach((m, p) => refreshMarker(p));
 }
 
 /* ----- 橋の名前（全国Q地図の全国橋梁マップ 2018年度。点と「名前【よみ】」を重ねる） ----- */
@@ -1757,6 +1786,7 @@ function initMap() {
   bridgeOverlay = attachBridges(map);
   map.on('moveend', () => { if (!rendering) scheduleSave(); });
   map.on('zoomend', placeLabels);
+  map.on('zoomend resize', scheduleAuto); // 拡大・縮小したら、その表示で重なりをよけ直す
   map.on('moveend', updateFgdLabels);
   map.on('moveend', onFigureMoved);
   map.on('resize', () => { if (!rendering) applyFigureScale(); updateOverlays(); });
@@ -2142,7 +2172,7 @@ function mapState() {
   // 分割図を表示中でも、保存するのは全体図の表示範囲
   const ov = docxKeep ? docxKeep : sheetIdx && overallView ? overallView : { center: map.getCenter(), zoom: map.getZoom() };
   const c = L.latLng(ov.center);
-  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bridgeOffsets, bridgeHidden, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
+  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bridgeOffsets, bridgeHidden, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), autoAvoid: autoOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
 }
 function applyMapState() {
   if (!map) return;
@@ -2158,6 +2188,7 @@ function applyMapState() {
     if (m.labelScale) $('mapLabelScale').value = m.labelScale;
     $('mapArrowGap').value = m.arrowGap || 0;
     $('mapLeader').checked = m.leader !== false;
+    $('mapAutoAvoid').checked = m.autoAvoid !== false;
     showArrowGap();
     if (m.arrowColor) $('mapArrowColor').value = m.arrowColor;
     if (m.labelColor) $('mapLabelColor').value = m.labelColor;
@@ -2696,19 +2727,20 @@ function renderGallery() {
     if (m.bridgeKey !== bk) { if (m.bridges) m.bridges.remove(); m.bridges = bk ? attachBridges(mm, f) : null; m.bridgeKey = bk; }
     else if (m.bridges) m.bridges.update(); // 動かした名前の位置を反映する
     m.marks.clearLayers();
+    m.auto = autoOn() ? computeAvoid(mm, f) : null; // この小さい図に合わせて重なりをよける
     for (const p of byNumber()) {
       if (p.lat == null) continue;
       const pt = mm.latLngToContainerPoint([p.lat, p.lon]);
       if (pt.x < 0 || pt.y < 0 || pt.x > w || pt.y > mm.getSize().y) continue;
       inside.push(p.no);
-      const as = 100 * arrowScale() * f, ls = 30 * labelScale() * f, o = labelOffset(p), g = leaderLine(p, o), lw = leaderW();
+      const as = 100 * arrowScale() * f, ls = 30 * labelScale() * f, o = labelOffset(p, m.auto), g = leaderLine(p, o), lw = leaderW();
       if (g) {
         const ll = [mm.containerPointToLatLng([pt.x + g.x1 * f, pt.y + g.y1 * f]), mm.containerPointToLatLng([pt.x + g.x2 * f, pt.y + g.y2 * f])];
         L.polyline(ll, { color: '#fff', weight: lw.halo * f, opacity: 1, lineCap: 'round', interactive: false }).addTo(m.marks);
         L.polyline(ll, { color: labelColor(), weight: lw.line * f, opacity: 1, lineCap: 'round', interactive: false }).addTo(m.marks);
       }
       L.marker([p.lat, p.lon], { interactive: false, keyboard: false,
-        icon: L.divIcon({ className: 'pm', html: arrowSvg(p.dir, arrowScale() * f, false, p.alen), iconSize: [as, as], iconAnchor: [as / 2, as / 2] }) }).addTo(m.marks);
+        icon: L.divIcon({ className: 'pm', html: arrowSvg(p.dir, arrowScale() * f, false, arrowLen(p, m.auto)), iconSize: [as, as], iconAnchor: [as / 2, as / 2] }) }).addTo(m.marks);
       L.marker(mm.containerPointToLatLng([pt.x + o.dx * f, pt.y + o.dy * f]), { interactive: false, keyboard: false,
         icon: L.divIcon({ className: 'pm', html: labelSvg(p.no, labelScale() * f, false), iconSize: [ls, ls], iconAnchor: [ls / 2, ls / 2] }) }).addTo(m.marks);
     }
@@ -2723,7 +2755,7 @@ $('sheetView').addEventListener('change', () => showFigure(+$('sheetView').value
 
 function arrowIcon(p) {
   const s = 100 * arrowScale();
-  return L.divIcon({ className: 'pm', html: arrowSvg(p.dir, arrowScale(), p === selected, p.alen), iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
+  return L.divIcon({ className: 'pm', html: arrowSvg(p.dir, arrowScale(), p === selected, arrowLen(p)), iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
 }
 function labelIcon(p) {
   const s = 30 * labelScale();
@@ -2773,6 +2805,7 @@ function renderMarkers() {
     placeLeader(p);
   }
   placeRotHandle();
+  scheduleAuto();
 }
 // 引き出し線を置き直す。lp は番号の丸の中心（画面の px）。省略すると、保存してある番号の位置
 function placeLeader(p, lp) {
@@ -2810,7 +2843,7 @@ function refreshMarker(p) {
 /* ----- 選んだ矢印の先の ⟳ をドラッグして、向きを変える ----- */
 let rotHandle = null, rotating = false;
 function tipLatLng(p) {
-  const a = map.latLngToContainerPoint([p.lat, p.lon]), t = norm360(p.dir) * Math.PI / 180, r = (47 - 39 * (1 - (p.alen || 1))) * arrowScale();
+  const a = map.latLngToContainerPoint([p.lat, p.lon]), t = norm360(p.dir) * Math.PI / 180, r = (47 - 39 * (1 - arrowLen(p))) * arrowScale();
   return map.containerPointToLatLng([a.x + Math.sin(t) * r, a.y - Math.cos(t) * r]);
 }
 function placeRotHandle() {
@@ -3021,18 +3054,7 @@ $('mapLayer').addEventListener('change', () => { setLayer($('mapLayer').value); 
 $('mapLeader').addEventListener('change', () => { markers.forEach((m, p) => placeLeader(p)); refreshSheets(); scheduleSave(); });
 function showArrowGap() { const g = arrowGap(); $('mapArrowGapVal').textContent = g ? `+${g}` : '標準'; }
 // 重なっている番号を、矢印の根元にくっつけたまま、空いている向きへ回す
-$('mapLabelAvoid').onclick = () => {
-  const { moved, far, left, shortened } = avoidLabelOverlaps();
-  markers.forEach((m, p) => refreshMarker(p));
-  photos.forEach(updateMapItem);
-  scheduleSave();
-  renderMapAll();
-  showMsg('mapMsg', moved || shortened
-    ? (moved ? `番号 ${moved} 個を動かして、重なりをよけました` + (far ? `（うち ${far} 個は、近くの空いている所へ離して、引き出し線でつなぎました）` : '') + '。' : '') +
-      (shortened ? `矢印 ${shortened} 本を短くして、ほかの矢印や番号との重なりをよけました（撮った場所と向きは変えていません）。` : '') + 'Ctrl+Z で戻せます。' +
-      (left ? `\nまだ重なっている番号が ${left} 個あります。分割図にするか、番号や矢印を小さくしてください。` : '')
-    : '重なっている矢印と番号はありませんでした（または、よけられる所がありませんでした）。', (moved || shortened) && !left ? 'ok' : 'warn');
-};
+$('mapAutoAvoid').addEventListener('change', () => { scheduleAuto(); scheduleGallery(); scheduleSave(); });
 // 手で動かした番号を、全部、矢印の根元の最初の位置に戻す
 $('mapLabelResetAll').onclick = () => {
   photos.forEach(p => { p.label = null; p.alen = null; });
@@ -3110,6 +3132,8 @@ async function drawTileImages(ctx, url, size, z, k, alpha, o = {}) {
 }
 async function renderMapCanvas(withMarks = true, opts = {}) {
   const size = map.getSize();
+  // 図ごとに、その縮尺で矢印と番号の重なりをよけ直す（Word の図形の位置も、この結果を使う）
+  autoMain = autoOn() ? computeAvoid(map, 1) : new Map();
   const k = Math.max(2, 2400 / size.x); // 画面が小さくても画像の横幅は 2400px 以上にする
   const W = Math.round(size.x * k), H = Math.round(size.y * k);
   const c = document.createElement('canvas');
@@ -3173,7 +3197,7 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
   ctx.restore();
   for (const p of shown) {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]);
-    const img = await svgImg(arrowSvg(p.dir, arrowScale(), false, p.alen));
+    const img = await svgImg(arrowSvg(p.dir, arrowScale(), false, arrowLen(p)));
     if (img) ctx.drawImage(img, pt.x * k - as / 2, pt.y * k - as / 2, as, as);
   }
   for (const p of shown) {
@@ -6266,7 +6290,7 @@ function applyDocState(st) {
       qmap = m.qmap || null;
       if (LAYERS[m.layer] && $('mapLayer').value !== m.layer && (!LAYERS[m.layer].bg || bgDoc)) { $('mapLayer').value = m.layer; setLayer(m.layer); }
       else if (qChanged && LAYERS[$('mapLayer').value].q) setLayer($('mapLayer').value);
-      $('mapScale').value = m.scale; $('mapLabelScale').value = m.labelScale; $('mapArrowGap').value = m.arrowGap || 0; $('mapLeader').checked = m.leader !== false; showArrowGap();
+      $('mapScale').value = m.scale; $('mapLabelScale').value = m.labelScale; $('mapArrowGap').value = m.arrowGap || 0; $('mapLeader').checked = m.leader !== false; $('mapAutoAvoid').checked = m.autoAvoid !== false; showArrowGap();
       $('mapArrowColor').value = m.arrowColor; $('mapLabelColor').value = m.labelColor;
       $('docxMarks').value = m.marks;
       const known = [...$('docxFontSel').options].some(o => o.value === m.font);
@@ -6596,7 +6620,7 @@ async function renderFigurePage(asShapes, caption) {
   if (asShapes && marksOn) for (const p of byNumber().filter(q => q.lat != null)) {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p), g = leaderLine(p, o);
     if (pt.x < box.x || pt.y < box.y || pt.x > box.x + box.w || pt.y > box.y + box.h) continue; // この図の外の写真は載せない（Word で図の外にはみ出さないように）
-    marks.push({ no: p.no, dir: norm360(p.dir), gap: arrowGap(), alen: p.alen || 1, ax: X(pt.x), ay: Y(pt.y), lx: X(pt.x + o.dx), ly: Y(pt.y + o.dy),
+    marks.push({ no: p.no, dir: norm360(p.dir), gap: arrowGap(), alen: arrowLen(p), ax: X(pt.x), ay: Y(pt.y), lx: X(pt.x + o.dx), ly: Y(pt.y + o.dy),
       as: arrowScale() / W, ls: labelScale() / W, labelPng: await labelPng(p.no),
       leader: g && { x1: X(pt.x + g.x1), y1: Y(pt.y + g.y1), x2: X(pt.x + g.x2), y2: Y(pt.y + g.y2), w: leaderW().line / W } });
   }
@@ -6709,6 +6733,7 @@ async function makeMapPages(progress, opts = {}) {
     }
     showFigure(startIdx);
     rendering = false;
+    scheduleAuto(); // 画面の表示に合わせて、重なりをよけ直す
   }
   // 保存したときのお知らせに添える
   const what = fitInfo && fitInfo.frames ? '写真と分割図の範囲' : '写真';
