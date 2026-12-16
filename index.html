@@ -646,7 +646,6 @@ if (typeof exports === 'object' && typeof module === 'object') {
         <span class="docx-layout">
           <label class="inline" title="1 ページ目に、写真位置図（平面図）を入れるか。紙の大きさと向きも選べます">平面図 <select id="docxMap"><option value="on">あり</option><option value="off">なし</option></select><select id="docxMapPaper" class="map-paper"><option value="A3L">A3 横</option><option value="A3P">A3 縦</option><option value="A4L">A4 横</option><option value="A4P">A4 縦</option></select></label>
           <label class="inline" title="分割図を描いていないとき、全体図だけでは矢印と番号が詰まって見にくい（または全体図の外に写真がある）ときだけ、分割図を自動で作って全体図のあとに入れます。見やすいときは全体図だけ入れます。分割図を描いてあるときは、描いた分割図を入れます">分割図 <select id="docxAutoSheet"><option value="auto">必要なときだけ自動で作る</option><option value="off">描いたものだけ</option></select></label>
-          <label class="inline" title="分割図があるとき、Word と画像の全体図に写真の矢印と番号を入れるか。入れないと、全体図は分割図の範囲と番号だけの図（索引図）になり、範囲と番号が矢印に隠れません">全体図の矢印 <select id="docxOverallMarks"><option value="on">入れる</option><option value="off">分割図があるときは入れない</option></select></label>
           <label class="inline" title="写真台帳の紙の大きさと向き">台帳 <select id="docxPaper"><option value="A3L">A3 横</option><option value="A3P">A3 縦</option><option value="A4L">A4 横</option><option value="A4P" selected>A4 縦</option></select></label>
           <label class="inline" title="写真台帳の 1 ページに、写真を縦に何段並べるか">行 <select id="docxRows" title="1 ページの行の数（縦に並べる数）"><option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option><option value="5">5</option></select></label>
           <label class="inline" title="写真台帳の 1 ページに、写真を横に何列並べるか">列 <select id="docxCols" title="1 ページの列の数（横に並べる数）"><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label>
@@ -719,7 +718,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.48.0';
+const TOOL_VERSION = '1.49.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -2127,7 +2126,7 @@ function mapState() {
   // 分割図を表示中でも、保存するのは全体図の表示範囲
   const ov = docxKeep ? docxKeep : sheetIdx && overallView ? overallView : { center: map.getCenter(), zoom: map.getZoom() };
   const c = L.latLng(ov.center);
-  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bridgeOffsets, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, docxOverallMarks: $('docxOverallMarks').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
+  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bridgeOffsets, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
 }
 function applyMapState() {
   if (!map) return;
@@ -3027,13 +3026,12 @@ function setDocxLayout(m) {
   $('docxCols').value = String(m.docxCols >= 1 && m.docxCols <= 5 ? m.docxCols : 1);
   $('docxSplit').value = [10, 20, 30, 50, 100].includes(m.docxSplit) ? String(m.docxSplit) : '0';
   $('docxAutoSheet').value = m.docxAutoSheet === 'off' ? 'off' : 'auto';
-  $('docxOverallMarks').value = m.docxOverallMarks === 'off' ? 'off' : 'on';
   $('docxMapPaper').value = PAPERS[m.mapPaper] ? m.mapPaper : 'A3L';
   $('docxPaper').value = PAPERS[m.ledgerPaper] ? m.ledgerPaper : 'A4P';
   if ($('docxMapPaper').value !== $('mapPaper').value || PAPER_W_M !== planPaper().mapW / 1440 * 0.0254) applyPlanPaper();
   if (typeof updateLedgerCount === 'function') updateLedgerCount();
 }
-['docxMap', 'docxRows', 'docxCols', 'docxPaper', 'docxSplit', 'docxAutoSheet', 'docxOverallMarks'].forEach(id => $(id).addEventListener('change', () => { updateLedgerCount(); scheduleSave(); }));
+['docxMap', 'docxRows', 'docxCols', 'docxPaper', 'docxSplit', 'docxAutoSheet'].forEach(id => $(id).addEventListener('change', () => { updateLedgerCount(); scheduleSave(); }));
 document.querySelectorAll('.map-paper').forEach(el => el.addEventListener('change', () => {
   $('docxMapPaper').value = el.value;
   applyPlanPaper();
@@ -6587,8 +6585,8 @@ async function renderFigurePage(asShapes, caption) {
   // 全体図には、分割図の範囲を黒い枠と番号で入れる
   // 分割図は、描いた範囲だけを切り出す（縮尺はそのままなので、Word では紙の横幅より小さく入る）
   const size = map.getSize(), crop = sheetCropBox(), box = crop || { x: 0, y: 0, w: size.x, h: size.y };
-  // 「全体図の矢印」を「分割図があるときは入れない」にしたときは、全体図を分割図の範囲と番号だけの図にする
-  const marksOn = !(sheetIdx === 0 && sheets.length && $('docxOverallMarks').value === 'off');
+  // 分割図があるときの全体図は、矢印と番号を入れず、分割図の範囲と番号だけの図にする（矢印と番号は分割図に入れる）
+  const marksOn = !(sheetIdx === 0 && sheets.length);
   const mc = await renderMapCanvas(!asShapes && marksOn, { scale: figScale(), rects: sheetIdx === 0 ? sheetRects() : [], crop });
   // 図形で入れるときは、画面上の位置と大きさを、図（切り出した四角）の横幅に対する割合で渡す
   const marks = [], W = box.w, X = v => (v - box.x) / W, Y = v => (v - box.y) / W;
