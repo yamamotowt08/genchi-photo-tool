@@ -542,7 +542,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
         <label title="番号を矢印から離して置いたとき、矢印の根元と番号を細い線でつなぎます"><input type="checkbox" id="mapLeader" checked>引き出し線</label>
         <label class="color">番号の色<input type="color" id="mapLabelColor" value="#e60012" list="markColors"></label>
         <datalist id="markColors"><option value="#e60012"><option value="#0050d0"><option value="#00a040"><option value="#ff8c00"><option value="#ffd700"><option value="#9c27b0"><option value="#000000"><option value="#ffffff"></datalist>
-          <button id="mapLabelAvoid" title="ほかの番号や矢印と重なっている番号を、矢印の根元にくっつけたまま、空いている向きへ回して重ならないようにします（今表示している図で。手で動かした番号は動かしません。Ctrl+Z で戻せます）">番号の重なりをよける</button>
+          <button id="mapLabelAvoid" title="ほかの番号や矢印と重なっている番号を、矢印の根元にくっつけたまま空いている向きへ回し、それでも重なるときは近くの空いている所へ離して、引き出し線で矢印とつなぎます（今表示している図で。手で動かした番号は動かしません。Ctrl+Z で戻せます）">番号の重なりをよける</button>
           <button id="mapLabelResetAll" class="hidden" title="手で動かした番号を、全部、矢印の根元にくっついた最初の位置に戻します">番号を全部戻す</button>
           <button id="overlayReset" title="方位記号とスケールバーを、最初の位置に戻します">方位・スケールを戻す</button>
           <span class="pos-order" title="写真の場所をもとに、番号を 1 から振り直します（ファイル名は変えません。Ctrl+Z で戻せます）"><select class="pos-order-mode">
@@ -721,7 +721,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.50.0';
+const TOOL_VERSION = '1.51.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -1570,11 +1570,13 @@ function leaderLine(p, o = labelOffset(p)) {
 }
 // 引き出し線の太さ（白い縁と線。画面の px）
 const leaderW = () => ({ halo: 3.5 * labelScale(), line: 1.5 * labelScale() });
-// 番号の重なりをよける：ほかの番号や矢印と重なっている番号を、自分の矢印の根元にくっつけたまま、
-// 空いている向きへ回して移す。手で動かした番号は動かさない。今表示している図で重ならないようにする
+// 番号の重なりをよける：ほかの番号や矢印と重なっている番号を、まず自分の矢印の根元にくっつけたまま
+// 空いている向きへ回す。回しても重なるときは、近くの空いている所へ離して置き、引き出し線で矢印とつなぐ
+// （引き出し線を使わない設定のときは、回すだけ）。手で動かした番号は動かさない。今表示している図で重ならないようにする。
+// 戻り値は { moved: 動かした数, far: そのうち離して引き出し線でつないだ数, left: まだ重なっている数 }
 function avoidLabelOverlaps() {
-  if (!map) return 0;
-  const as = arrowScale(), ls = labelScale(), R = 11.5 * ls, r = labelRadius();
+  if (!map) return { moved: 0, far: 0, left: 0 };
+  const as = arrowScale(), ls = labelScale(), R = 11.5 * ls, r = labelRadius(), size = map.getSize();
   const items = byNumber().filter(p => p.lat != null).map(p => {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]), t = norm360(p.dir) * Math.PI / 180;
     const ux = Math.sin(t), uy = -Math.cos(t), g = arrowGap();
@@ -1587,32 +1589,52 @@ function avoidLabelOverlaps() {
     const k = Math.max(0, Math.min(1, ((cx - x1) * vx + (cy - y1) * vy) / l2));
     return Math.hypot(cx - (x1 + vx * k), cy - (y1 + vy * k));
   };
-  // 番号の丸を (cx, cy) に置いたときの重なりの大きさ（0 なら重ならない）
-  const cost = (it, cx, cy, others) => {
+  // 番号の丸を (cx, cy) に置いたときの重なりの大きさ（0 なら重ならない）。
+  // ほかの番号・すべての矢印・図のふち、離して置くときは、引き出し線がほかの番号の上を通らないかも見る
+  const cost = (it, cx, cy) => {
     let c = 0;
-    for (const o of others) { if (o === it || !o.c) continue; const d = Math.hypot(cx - o.c[0], cy - o.c[1]); if (d < 2 * R - 1) c += 2 * R - d; }
-    for (const o of items) { const d = segDist(cx, cy, o.seg); if (d < R + o.half - 1) c += R + o.half - d; }
+    for (const o of items) {
+      if (o !== it && o.c) { const d = Math.hypot(cx - o.c[0], cy - o.c[1]); if (d < 2 * R + 2) c += 2 * R + 2 - d; }
+      const d2 = segDist(cx, cy, o.seg); if (d2 < R + o.half) c += R + o.half - d2;
+    }
+    if (cx < R || cy < R || cx > size.x - R || cy > size.y - R) c += 4 * R;
+    if (Math.hypot(cx - it.x, cy - it.y) > r + 3) {
+      const lead = [it.x, it.y, cx, cy];
+      for (const o of items) if (o !== it && o.c) { const d = segDist(o.c[0], o.c[1], lead); if (d < R) c += (R - d) * 0.6; }
+    }
     return c;
   };
   // はじめは、今の位置（手で動かしたものはその位置、ほかは矢印の反対側）
   for (const it of items) { const o = labelOffset(it.p); it.c = [it.x + o.dx, it.y + o.dy]; }
-  let moved = 0;
-  for (const it of items) {
-    if (it.fixed || cost(it, it.c[0], it.c[1], items) === 0) continue;
-    let best = null;
-    for (let k = 1; k <= 16; k++) { // 矢印の反対側から、左右交互に 22.5° ずつ回して空いている向きを探す
-      const a = it.base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
-      const cx = it.x + Math.cos(a) * r, cy = it.y + Math.sin(a) * r, c = cost(it, cx, cy, items);
-      if (!best || c < best.c - 0.01) best = { c, cx, cy };
-      if (c === 0) break;
-    }
-    if (best && best.c < cost(it, it.c[0], it.c[1], items) - 0.01) {
-      it.c = [best.cx, best.cy];
-      it.p.label = { dx: Math.round(best.cx - it.x), dy: Math.round(best.cy - it.y) };
-      moved++;
+  const radii = leaderOn() ? [1, 1.9, 2.8, 3.8, 5, 6.4] : [1];
+  let moved = 0, far = 0;
+  // 2 回くり返す（先に動かした番号の場所が決まると、あとの番号の空き場所も変わるため）
+  for (let pass = 0; pass < 2; pass++) {
+    for (const it of items) {
+      const now = cost(it, it.c[0], it.c[1]);
+      if (it.fixed || now === 0) continue;
+      let best = null;
+      // 近い順（矢印にくっつけたまま回す → 少しずつ離す）に、空いている所を探す。重なりがいちばん少なく、近い所
+      for (const m of radii) {
+        for (let k = 0; k < 24; k++) {
+          const a = it.base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 12;
+          const cx = it.x + Math.cos(a) * r * m, cy = it.y + Math.sin(a) * r * m, c = cost(it, cx, cy);
+          if (!best || c < best.c - 0.01) best = { c, cx, cy, m };
+          if (c === 0) break;
+        }
+        if (best && best.c === 0) break;
+      }
+      if (best && best.c < now - 0.01) {
+        const wasFar = Math.hypot(it.c[0] - it.x, it.c[1] - it.y) > r + 3;
+        it.c = [best.cx, best.cy];
+        it.p.label = { dx: Math.round(best.cx - it.x), dy: Math.round(best.cy - it.y) };
+        if (!it.moved) { moved++; it.moved = true; }
+        if (best.m > 1 && !wasFar) far++;
+      }
     }
   }
-  return moved;
+  const left = items.filter(it => cost(it, it.c[0], it.c[1]) > 0).length;
+  return { moved, far, left };
 }
 
 /* ----- 橋の名前（全国Q地図の全国橋梁マップ 2018年度。点と「名前【よみ】」を重ねる） ----- */
@@ -3026,12 +3048,15 @@ $('mapLeader').addEventListener('change', () => { markers.forEach((m, p) => plac
 function showArrowGap() { const g = arrowGap(); $('mapArrowGapVal').textContent = g ? `+${g}` : '標準'; }
 // 重なっている番号を、矢印の根元にくっつけたまま、空いている向きへ回す
 $('mapLabelAvoid').onclick = () => {
-  const n = avoidLabelOverlaps();
+  const { moved, far, left } = avoidLabelOverlaps();
   markers.forEach((m, p) => refreshMarker(p));
   photos.forEach(updateMapItem);
   scheduleSave();
   renderMapAll();
-  showMsg('mapMsg', n ? `番号 ${n} 個を回して、重なりをよけました（Ctrl+Z で戻せます）` : '重なっている番号はありませんでした（または、よけられる向きがありませんでした）', n ? 'ok' : 'warn');
+  showMsg('mapMsg', moved
+    ? `番号 ${moved} 個を動かして、重なりをよけました` + (far ? `（うち ${far} 個は、近くの空いている所へ離して、引き出し線でつなぎました）` : '') + '。Ctrl+Z で戻せます。' +
+      (left ? `\nまだ重なっている番号が ${left} 個あります。分割図にするか、番号や矢印を小さくしてください。` : '')
+    : '重なっている番号はありませんでした（または、よけられる所がありませんでした）。', moved && !left ? 'ok' : 'warn');
 };
 // 手で動かした番号を、全部、矢印の根元の最初の位置に戻す
 $('mapLabelResetAll').onclick = () => {
