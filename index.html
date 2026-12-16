@@ -721,7 +721,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.52.0';
+const TOOL_VERSION = '1.53.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -3262,7 +3262,7 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
   }
 
   // 全体図には、分割図の範囲を枠と「1」などで示す。矢印と番号の上に描き、番号の札は、写真の矢印や番号のない角に置く
-  const busy = byNumber().filter(p => p.lat != null).flatMap(p => {
+  const busy = !withMarks ? [] : byNumber().filter(p => p.lat != null).flatMap(p => {
     const q = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p);
     return [[q.x, q.y], [q.x + o.dx, q.y + o.dy]];
   });
@@ -3277,11 +3277,10 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
     ctx.font = `bold ${14 * k}px "Noto Sans CJK JP", "Yu Gothic", "Meiryo", sans-serif`;
     ctx.textBaseline = 'middle';
     const tw = ctx.measureText(r.label).width, bw = Math.max(tw + 12 * k, 22 * k), bh = 22 * k;
-    // 札を置く所：枠の内側の 4 つの角、どこも写真の矢印や番号と重なるときは、枠の外側の角（上・下）。
-    // 近くに写真の矢印や番号がいちばん少ない所にする（同じなら、内側の左上から順に）
+    // 札を置く所：枠の内側の 4 つの角のうち、近くに写真の矢印や番号がいちばん少ない所（同じなら左上から順に）。
+    // 札は必ず分割図の枠の中に入れる
     const W2 = bw / k, H2 = bh / k;
-    const corners = [[a.x, a.y, 0], [b.x - W2, a.y, 0], [a.x, b.y - H2, 0], [b.x - W2, b.y - H2, 0],
-      [a.x, a.y - H2, 0.5], [b.x - W2, a.y - H2, 0.5], [a.x, b.y, 0.5], [b.x - W2, b.y, 0.5]];
+    const corners = [[a.x, a.y, 0], [b.x - W2, a.y, 0], [a.x, b.y - H2, 0], [b.x - W2, b.y - H2, 0]];
     const crowd = ([x, y, pen]) => busy.filter(([px, py]) => px > x - 16 && px < x + W2 + 16 && py > y - 16 && py < y + H2 + 16).length + pen;
     const [cx, cy] = corners.reduce((best, c) => crowd(c) < crowd(best) ? c : best, corners[0]);
     ctx.fillStyle = '#fff';
