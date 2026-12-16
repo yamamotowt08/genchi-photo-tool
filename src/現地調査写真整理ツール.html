@@ -463,8 +463,8 @@
         <label title="番号を矢印から離して置いたとき、矢印の根元と番号を細い線でつなぎます"><input type="checkbox" id="mapLeader" checked>引き出し線</label>
         <label class="color">番号の色<input type="color" id="mapLabelColor" value="#e60012" list="markColors"></label>
         <datalist id="markColors"><option value="#e60012"><option value="#0050d0"><option value="#00a040"><option value="#ff8c00"><option value="#ffd700"><option value="#9c27b0"><option value="#000000"><option value="#ffffff"></datalist>
-          <button id="mapLabelAvoid" title="ほかの番号や矢印と重なっている番号を、矢印の根元にくっつけたまま空いている向きへ回し、それでも重なるときは近くの空いている所へ離して、引き出し線で矢印とつなぎます（今表示している図で。手で動かした番号は動かしません。Ctrl+Z で戻せます）">番号の重なりをよける</button>
-          <button id="mapLabelResetAll" class="hidden" title="手で動かした番号を、全部、矢印の根元にくっついた最初の位置に戻します">番号を全部戻す</button>
+          <button id="mapLabelAvoid" title="重なっている矢印は短くし（撮った場所と向きは変えません）、重なっている番号は矢印の根元で空いている向きへ回すか、近くの空いている所へ離して引き出し線でつなぎます（今表示している図で。手で動かした番号は動かしません。Ctrl+Z で戻せます）">矢印と番号の重なりをよける</button>
+          <button id="mapLabelResetAll" class="hidden" title="動かした番号と、短くした矢印を、全部最初に戻します">番号と矢印を戻す</button>
           <button id="overlayReset" title="方位記号とスケールバーを、最初の位置に戻します">方位・スケールを戻す</button>
           <span class="pos-order" title="写真の場所をもとに、番号を 1 から振り直します（ファイル名は変えません。Ctrl+Z で戻せます）"><select class="pos-order-mode">
             <option value="route-n">道や川に沿って（北か西の端から）</option><option value="route-s">道や川に沿って（南か東の端から）</option>
@@ -861,7 +861,7 @@ async function loadFolder(handle, opts = {}) {
       handle: entry, name: entry.name, ext: extOf(entry.name),
       date: ex.date || null, mtime: file.lastModified, gps: ex.gps || null,
       lat: st.lat ?? ex.gps?.lat ?? null, lon: st.lon ?? ex.gps?.lon ?? null,
-      dir: st.dir ?? ex.gps?.dir ?? 0, label: st.label ?? null,
+      dir: st.dir ?? ex.gps?.dir ?? 0, label: st.label ?? null, alen: st.alen ?? null,
       use: st.use ?? ((st.inMap ?? true) && (st.inLedger ?? true)), desc: st.desc ?? '', seq: st.seq ?? null,
       rnOn: true, rnCustom: '', thumb: null, sig: `${file.size}-${file.lastModified}`,
     };
@@ -1131,14 +1131,14 @@ function snapshot() {
     pick: pickSet ? [...photos, ...removedPhotos].map(p => p.name) : null,
     sigs: pickedFiles ? [...new Set([...(project.sigs || []), ...photos.map(p => p.sig)])] : undefined, // 写真を見分ける印（大きさと日時）
     photos: { ...otherSaved, ...Object.fromEntries([...photos.map(p => [p, false]), ...removedPhotos.map(p => [p, true])].map(([p, removed]) =>
-      [p.name, { lat: p.lat, lon: p.lon, dir: p.dir, label: p.label, use: p.use, desc: p.desc, seq: p.seq ?? null, ...(removed ? { removed: true } : {}) }])) },
+      [p.name, { lat: p.lat, lon: p.lon, dir: p.dir, label: p.label, alen: p.alen ?? null, use: p.use, desc: p.desc, seq: p.seq ?? null, ...(removed ? { removed: true } : {}) }])) },
   };
 }
 let saveTimer = null;
 function scheduleSave() {
   if (!ready) return;
   queueHistory();
-  if ($('mapLabelResetAll')) $('mapLabelResetAll').classList.toggle('hidden', !photos.some(p => p.label));
+  if ($('mapLabelResetAll')) $('mapLabelResetAll').classList.toggle('hidden', !photos.some(p => p.label || p.alen));
   renderViewerInfo(); // 開いている写真の番号や説明を、今の内容にする
   if (typeof scheduleGallery === 'function') scheduleGallery();
   setStatus('保存待ち…');
@@ -1442,16 +1442,18 @@ const markers = new Map();
 let placing = null;      // 地図をクリックして置こうとしている、位置の記録がない写真
 
 // 矢印（撮影位置が中心）
-function arrowSvg(deg, scale, highlight) {
+// len は矢印の長さの割合（1 がふつう。ほかの矢印と重なるのをよけるときに短くする）
+function arrowSvg(deg, scale, highlight, len = 1) {
   const s = 100 * scale, d = norm360(deg), y0 = 50 - arrowGap(); // 根元（矢印の線の始まり）。番号から離すときは短くする
+  const sh = 39 * (1 - (len || 1)); // 短くした分、矢じりを根元へ寄せる
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 100 100">` +
     (highlight ? `<circle cx="50" cy="50" r="46" fill="rgba(37,99,235,.14)" stroke="#2563eb" stroke-width="2" stroke-dasharray="5 4" pointer-events="none"/>` : '') +
     `<g transform="rotate(${d} 50 50)">` +
-      `<line class="hit" x1="50" y1="${y0 + 6}" x2="50" y2="10" stroke="transparent" stroke-width="18" stroke-linecap="round"/>` +
-      `<line x1="50" y1="${y0}" x2="50" y2="22" stroke="#fff" stroke-width="7" stroke-linecap="round"/>` +
-      `<polygon points="50,9 41.5,25 58.5,25" fill="#fff" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>` +
-      `<line x1="50" y1="${y0}" x2="50" y2="22" stroke="${arrowColor()}" stroke-width="4" stroke-linecap="round"/>` +
-      `<polygon points="50,11 43,24 57,24" fill="${arrowColor()}"/>` +
+      `<line class="hit" x1="50" y1="${y0 + 6}" x2="50" y2="${10 + sh}" stroke="transparent" stroke-width="18" stroke-linecap="round"/>` +
+      `<line x1="50" y1="${y0}" x2="50" y2="${22 + sh}" stroke="#fff" stroke-width="7" stroke-linecap="round"/>` +
+      `<polygon points="50,${9 + sh} 41.5,${25 + sh} 58.5,${25 + sh}" fill="#fff" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>` +
+      `<line x1="50" y1="${y0}" x2="50" y2="${22 + sh}" stroke="${arrowColor()}" stroke-width="4" stroke-linecap="round"/>` +
+      `<polygon points="50,${11 + sh} 43,${24 + sh} 57,${24 + sh}" fill="${arrowColor()}"/>` +
       `<circle cx="50" cy="${y0}" r="3.5" fill="${arrowColor()}" stroke="#fff" stroke-width="1.5"/>` +
     `</g>` +
     `</svg>`;
@@ -1496,20 +1498,62 @@ const leaderW = () => ({ halo: 3.5 * labelScale(), line: 1.5 * labelScale() });
 // （引き出し線を使わない設定のときは、回すだけ）。手で動かした番号は動かさない。今表示している図で重ならないようにする。
 // 戻り値は { moved: 動かした数, far: そのうち離して引き出し線でつないだ数, left: まだ重なっている数 }
 function avoidLabelOverlaps() {
-  if (!map) return { moved: 0, far: 0, left: 0 };
-  const as = arrowScale(), ls = labelScale(), R = 11.5 * ls, r = labelRadius(), size = map.getSize();
+  if (!map) return { moved: 0, far: 0, left: 0, shortened: 0 };
+  const as = arrowScale(), ls = labelScale(), R = 11.5 * ls, r = labelRadius(), size = map.getSize(), g = arrowGap();
   const items = byNumber().filter(p => p.lat != null).map(p => {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]), t = norm360(p.dir) * Math.PI / 180;
-    const ux = Math.sin(t), uy = -Math.cos(t), g = arrowGap();
-    // 矢印：根元の点の外側から矢じりの先まで（太さは白い縁と矢じりを少し含める）
-    return { p, x: pt.x, y: pt.y, seg: [pt.x + ux * (g + 4.5) * as, pt.y + uy * (g + 4.5) * as, pt.x + ux * 39 * as, pt.y + uy * 39 * as], half: 5 * as,
-      base: Math.atan2(-uy, -ux), fixed: !!p.label, c: null };
+    const ux = Math.sin(t), uy = -Math.cos(t);
+    return { p, x: pt.x, y: pt.y, ux, uy, ang: norm360(p.dir), L: 1, half: 5 * as, base: Math.atan2(-uy, -ux), fixed: !!p.label, c: null };
   });
+  // 矢印：根元の点の外側から矢じりの先まで（太さは白い縁と矢じりを少し含める）。L は長さの割合
+  const segOf = (it, L = it.L) => [it.x + it.ux * (g + 4.5) * as, it.y + it.uy * (g + 4.5) * as, it.x + it.ux * Math.max(g + 8, 39 * L) * as, it.y + it.uy * Math.max(g + 8, 39 * L) * as];
   const segDist = (cx, cy, [x1, y1, x2, y2]) => {
     const vx = x2 - x1, vy = y2 - y1, l2 = vx * vx + vy * vy || 1;
     const k = Math.max(0, Math.min(1, ((cx - x1) * vx + (cy - y1) * vy) / l2));
     return Math.hypot(cx - (x1 + vx * k), cy - (y1 + vy * k));
   };
+  // 線分どうしのいちばん近いところの距離（交わっていれば 0）
+  const segSeg = (a, b) => {
+    const cross = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    const d1 = cross(b[0], b[1], b[2], b[3], a[0], a[1]), d2 = cross(b[0], b[1], b[2], b[3], a[2], a[3]);
+    const d3 = cross(a[0], a[1], a[2], a[3], b[0], b[1]), d4 = cross(a[0], a[1], a[2], a[3], b[2], b[3]);
+    if (d1 * d2 < 0 && d3 * d4 < 0) return 0;
+    return Math.min(segDist(a[0], a[1], b), segDist(a[2], a[3], b), segDist(b[0], b[1], a), segDist(b[2], b[3], a));
+  };
+  // ① 矢印どうしの重なり：見分けにくくなるのは、矢じりどうしがぶつかるとき、矢じりがほかの矢印の線に乗るとき、
+  // 同じような向きの矢印が重なって並ぶとき。そうなる矢印は、長さを短くしてよける（撮った場所と向きは変えない。いちばん短くて 45%）。
+  // 線どうしが角度をもって交わるだけなら、見分けられるのでそのままにする
+  const head = (it, L) => [it.x + it.ux * 39 * L * as, it.y + it.uy * 39 * L * as];
+  const arrowHit = (i, j, Li = i.L, Lj = j.L) => {
+    const si = segOf(i, Li), sj = segOf(j, Lj), hi = head(i, Li), hj = head(j, Lj);
+    let c = 0;
+    const hd = Math.hypot(hi[0] - hj[0], hi[1] - hj[1]);
+    if (hd < 14 * as) c += 14 * as - hd;
+    const d1 = segDist(hi[0], hi[1], sj); if (d1 < 8 * as) c += 8 * as - d1;
+    const d2 = segDist(hj[0], hj[1], si); if (d2 < 8 * as) c += 8 * as - d2;
+    const da = Math.abs(((i.ang - j.ang) % 360 + 540) % 360 - 180);
+    if (da < 20 || da > 160) { const d = segSeg(si, sj); if (d < 8 * as) c += 8 * as - d; }
+    return c;
+  };
+  const LENS = [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.45];
+  const arrowCost = (it, L) => items.reduce((c, o) => o === it || !o.done ? c : c + arrowHit(it, o, L), 0);
+  for (const it of items) {
+    let best = { L: 1, c: arrowCost(it, 1) };
+    for (const L of LENS) { const c = arrowCost(it, L); if (c < best.c - 0.01) best = { L, c }; if (c === 0) { best = { L, c }; break; } }
+    // 自分を短くしても重なるときは、先に置いた相手の矢印を短くしてみる
+    if (best.c > 0) for (const o of items) {
+      if (o === it || !o.done || !arrowHit(it, o, best.L)) continue;
+      for (const Lo of LENS) {
+        if (Lo >= o.L) continue;
+        const was = o.L; o.L = Lo;
+        if (!arrowHit(it, o, best.L) && arrowCost(o, Lo) <= arrowCost(o, was)) break;
+        o.L = was;
+      }
+    }
+    it.L = best.L;
+    it.done = true;
+  }
+  items.forEach(it => { it.seg = segOf(it); });
   // 番号の丸を (cx, cy) に置いたときの重なりの大きさ（0 なら重ならない）。
   // ほかの番号・すべての矢印・図のふち、離して置くときは、引き出し線がほかの番号の上を通らないかも見る
   const cost = (it, cx, cy) => {
@@ -1554,8 +1598,17 @@ function avoidLabelOverlaps() {
       }
     }
   }
+  // ③ ほかの写真の番号の上を通る矢印は、番号の手前で止まるように短くする（ほかの矢印と重ならない長さで）
+  for (const it of items) {
+    const hitsLabel = L => items.some(o => o !== it && o.c && segDist(o.c[0], o.c[1], segOf(it, L)) < R + it.half - 1);
+    if (!hitsLabel(it.L)) continue;
+    const L = LENS.find(x => x <= it.L && !hitsLabel(x) && arrowCost(it, x) <= arrowCost(it, it.L));
+    if (L) { it.L = L; it.seg = segOf(it); }
+  }
+  let shortened = 0;
+  for (const it of items) { const L = it.L < 1 ? it.L : null; if (L !== (it.p.alen ?? null)) it.p.alen = L; if (L) shortened++; }
   const left = items.filter(it => cost(it, it.c[0], it.c[1]) > 0).length;
-  return { moved, far, left };
+  return { moved, far, left, shortened };
 }
 
 /* ----- 橋の名前（全国Q地図の全国橋梁マップ 2018年度。点と「名前【よみ】」を重ねる） ----- */
@@ -2655,7 +2708,7 @@ function renderGallery() {
         L.polyline(ll, { color: labelColor(), weight: lw.line * f, opacity: 1, lineCap: 'round', interactive: false }).addTo(m.marks);
       }
       L.marker([p.lat, p.lon], { interactive: false, keyboard: false,
-        icon: L.divIcon({ className: 'pm', html: arrowSvg(p.dir, arrowScale() * f, false), iconSize: [as, as], iconAnchor: [as / 2, as / 2] }) }).addTo(m.marks);
+        icon: L.divIcon({ className: 'pm', html: arrowSvg(p.dir, arrowScale() * f, false, p.alen), iconSize: [as, as], iconAnchor: [as / 2, as / 2] }) }).addTo(m.marks);
       L.marker(mm.containerPointToLatLng([pt.x + o.dx * f, pt.y + o.dy * f]), { interactive: false, keyboard: false,
         icon: L.divIcon({ className: 'pm', html: labelSvg(p.no, labelScale() * f, false), iconSize: [ls, ls], iconAnchor: [ls / 2, ls / 2] }) }).addTo(m.marks);
     }
@@ -2670,7 +2723,7 @@ $('sheetView').addEventListener('change', () => showFigure(+$('sheetView').value
 
 function arrowIcon(p) {
   const s = 100 * arrowScale();
-  return L.divIcon({ className: 'pm', html: arrowSvg(p.dir, arrowScale(), p === selected), iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
+  return L.divIcon({ className: 'pm', html: arrowSvg(p.dir, arrowScale(), p === selected, p.alen), iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
 }
 function labelIcon(p) {
   const s = 30 * labelScale();
@@ -2757,7 +2810,7 @@ function refreshMarker(p) {
 /* ----- 選んだ矢印の先の ⟳ をドラッグして、向きを変える ----- */
 let rotHandle = null, rotating = false;
 function tipLatLng(p) {
-  const a = map.latLngToContainerPoint([p.lat, p.lon]), t = norm360(p.dir) * Math.PI / 180, r = 47 * arrowScale();
+  const a = map.latLngToContainerPoint([p.lat, p.lon]), t = norm360(p.dir) * Math.PI / 180, r = (47 - 39 * (1 - (p.alen || 1))) * arrowScale();
   return map.containerPointToLatLng([a.x + Math.sin(t) * r, a.y - Math.cos(t) * r]);
 }
 function placeRotHandle() {
@@ -2852,7 +2905,7 @@ function updateMapItem(p) {
   div.querySelector('.sub').innerHTML = mapItemSub(p);
   div.querySelector('.relabel').classList.toggle('hidden', !p.label);
 }
-function renderMapAll() { renderMapList(); renderMarkers(); renderRenumberNotice(); refreshSheets(); $('mapLabelResetAll').classList.toggle('hidden', !photos.some(p => p.label)); }
+function renderMapAll() { renderMapList(); renderMarkers(); renderRenumberNotice(); refreshSheets(); $('mapLabelResetAll').classList.toggle('hidden', !photos.some(p => p.label || p.alen)); }
 
 // 一覧の中だけをスクロールして見せる（ページ全体は動かさない）
 function scrollInList(list, div) {
@@ -2969,19 +3022,20 @@ $('mapLeader').addEventListener('change', () => { markers.forEach((m, p) => plac
 function showArrowGap() { const g = arrowGap(); $('mapArrowGapVal').textContent = g ? `+${g}` : '標準'; }
 // 重なっている番号を、矢印の根元にくっつけたまま、空いている向きへ回す
 $('mapLabelAvoid').onclick = () => {
-  const { moved, far, left } = avoidLabelOverlaps();
+  const { moved, far, left, shortened } = avoidLabelOverlaps();
   markers.forEach((m, p) => refreshMarker(p));
   photos.forEach(updateMapItem);
   scheduleSave();
   renderMapAll();
-  showMsg('mapMsg', moved
-    ? `番号 ${moved} 個を動かして、重なりをよけました` + (far ? `（うち ${far} 個は、近くの空いている所へ離して、引き出し線でつなぎました）` : '') + '。Ctrl+Z で戻せます。' +
+  showMsg('mapMsg', moved || shortened
+    ? (moved ? `番号 ${moved} 個を動かして、重なりをよけました` + (far ? `（うち ${far} 個は、近くの空いている所へ離して、引き出し線でつなぎました）` : '') + '。' : '') +
+      (shortened ? `矢印 ${shortened} 本を短くして、ほかの矢印や番号との重なりをよけました（撮った場所と向きは変えていません）。` : '') + 'Ctrl+Z で戻せます。' +
       (left ? `\nまだ重なっている番号が ${left} 個あります。分割図にするか、番号や矢印を小さくしてください。` : '')
-    : '重なっている番号はありませんでした（または、よけられる所がありませんでした）。', moved && !left ? 'ok' : 'warn');
+    : '重なっている矢印と番号はありませんでした（または、よけられる所がありませんでした）。', (moved || shortened) && !left ? 'ok' : 'warn');
 };
 // 手で動かした番号を、全部、矢印の根元の最初の位置に戻す
 $('mapLabelResetAll').onclick = () => {
-  photos.forEach(p => { p.label = null; });
+  photos.forEach(p => { p.label = null; p.alen = null; });
   markers.forEach((m, p) => refreshMarker(p));
   photos.forEach(updateMapItem);
   scheduleSave();
@@ -3119,7 +3173,7 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
   ctx.restore();
   for (const p of shown) {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]);
-    const img = await svgImg(arrowSvg(p.dir, arrowScale(), false));
+    const img = await svgImg(arrowSvg(p.dir, arrowScale(), false, p.alen));
     if (img) ctx.drawImage(img, pt.x * k - as / 2, pt.y * k - as / 2, as, as);
   }
   for (const p of shown) {
@@ -6131,7 +6185,7 @@ function docState() {
   if (m) { const { center, zoom, bg, ...rest } = m; mapPart = rest; }
   return {
     photos: [...photos.map(p => [p, false]), ...removedPhotos.map(p => [p, true])]
-      .map(([p, removed]) => [p.name, p.lat, p.lon, p.dir, p.label ? [p.label.dx, p.label.dy] : null, p.use, p.desc, p.seq ?? null, removed]),
+      .map(([p, removed]) => [p.name, p.lat, p.lon, p.dir, p.label ? [p.label.dx, p.label.dy] : null, p.use, p.desc, p.seq ?? null, removed, p.alen ?? null]),
     map: mapPart,
     gis: gisLayers.map(Lr => { gisKeep.set(Lr.id, Lr); return { id: Lr.id, style: Lr.style, crs: Lr.crs, guess: !!Lr.guess, note: Lr.note || '' }; }),
     bg: bgDoc && bgState ? { doc: bgDoc._hid || (bgDoc._hid = ++bgDocSeq), st: bgState } : null,
@@ -6185,10 +6239,10 @@ function applyDocState(st) {
   try {
     // 写真
     const all = [...photos, ...removedPhotos], byName = new Map(all.map(p => [p.name, p])), out = new Set();
-    for (const [name, lat, lon, d, label, use, desc, seq, removed] of st.photos) {
+    for (const [name, lat, lon, d, label, use, desc, seq, removed, alen] of st.photos) {
       const p = byName.get(name);
       if (!p) continue;
-      Object.assign(p, { lat, lon, dir: d, label: label ? { dx: label[0], dy: label[1] } : null, use, desc, seq });
+      Object.assign(p, { lat, lon, dir: d, label: label ? { dx: label[0], dy: label[1] } : null, alen: alen ?? null, use, desc, seq });
       if (removed) out.add(p);
     }
     photos = all.filter(p => !out.has(p));
@@ -6418,7 +6472,7 @@ async function buildDocx(pages, entries, layout = { rows: 3, cols: 1, plan: PAPE
       }
       // 矢印：根元から撮影方向へ 39 単位（画面の矢印と同じ長さ）。枠は根元と先を対角にした四角
       // （根元を短くしたときは、撮影位置から gap だけ先から始める）
-      const u = m.as * mw * TW, len = (39 - (m.gap || 0)) * u, t = m.dir * Math.PI / 180, a0 = pt(m.ax, m.ay);
+      const u = m.as * mw * TW, len = Math.max(4, 39 * (m.alen || 1) - (m.gap || 0)) * u, t = m.dir * Math.PI / 180, a0 = pt(m.ax, m.ay);
       const a = { x: a0.x + Math.sin(t) * (m.gap || 0) * u, y: a0.y - Math.cos(t) * (m.gap || 0) * u };
       const tip = { x: a.x + Math.sin(t) * len, y: a.y - Math.cos(t) * len };
       const bx = Math.round(Math.min(a.x, tip.x)), by = Math.round(Math.min(a.y, tip.y));
@@ -6543,7 +6597,7 @@ async function renderFigurePage(asShapes, caption) {
   if (asShapes && marksOn) for (const p of byNumber().filter(q => q.lat != null)) {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p), g = leaderLine(p, o);
     if (pt.x < box.x || pt.y < box.y || pt.x > box.x + box.w || pt.y > box.y + box.h) continue; // この図の外の写真は載せない（Word で図の外にはみ出さないように）
-    marks.push({ no: p.no, dir: norm360(p.dir), gap: arrowGap(), ax: X(pt.x), ay: Y(pt.y), lx: X(pt.x + o.dx), ly: Y(pt.y + o.dy),
+    marks.push({ no: p.no, dir: norm360(p.dir), gap: arrowGap(), alen: p.alen || 1, ax: X(pt.x), ay: Y(pt.y), lx: X(pt.x + o.dx), ly: Y(pt.y + o.dy),
       as: arrowScale() / W, ls: labelScale() / W, labelPng: await labelPng(p.no),
       leader: g && { x1: X(pt.x + g.x1), y1: Y(pt.y + g.y1), x2: X(pt.x + g.x2), y2: Y(pt.y + g.y2), w: leaderW().line / W } });
   }
