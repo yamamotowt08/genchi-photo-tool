@@ -306,7 +306,10 @@
   .mp-note { white-space: pre-wrap; font-size: 13px; padding: 10px 14px 0; }
   .mp-body { overflow: auto; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 16px; }
   .mp-page { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 12px; }
+  .mp-imgwrap { position: relative; width: fit-content; max-width: 100%; margin: 0 auto; touch-action: none; user-select: none; }
   .mp-page img { max-width: 100%; max-height: 68vh; display: block; margin: 0 auto; border: 1px solid #bbb; }
+  .mp-ghost { position: absolute; border: 2px dashed #0050d0; border-radius: 50%; background: rgba(255,255,255,.45); pointer-events: none; box-sizing: border-box; }
+  .mp-ghost.tag { border-radius: 2px; }
   .mp-cap { color: #222; font-size: 13px; text-align: center; margin-top: 6px; }
   .mp-credit { color: #444; font-size: 11px; text-align: right; margin-top: 2px; }
   .mp-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--line); }
@@ -2375,7 +2378,7 @@ function sheetPrintBounds(i) {
   const sh = sheets[i], r = sh.src, fb = sheetBounds(sh);
   return L.latLngBounds([Math.max(r.s, fb.getSouth()), Math.max(r.w, fb.getWest())], [Math.min(r.n, fb.getNorth()), Math.min(r.e, fb.getEast())]);
 }
-const sheetRects = () => sheets.map((sh, i) => ({ bounds: sheetPrintBounds(i), label: sheetTitle(i) }));
+const sheetRects = () => sheets.map((sh, i) => ({ bounds: sheetPrintBounds(i), label: sheetTitle(i), tag: sh.src.tag || null, i }));
 // 分割図を表示しているとき、印刷する範囲（描いた範囲）を画面の px で返す。紙いっぱいなら null
 function sheetCropBox() {
   if (!sheetIdx || !sheets[sheetIdx - 1]) return null;
@@ -2389,6 +2392,7 @@ function sheetCropBox() {
 function moveSheetTo(r, lat, lon) {
   const dLat = lat - (r.s + r.n) / 2, dLon = lon - (r.w + r.e) / 2;
   r.s += dLat; r.n += dLat; r.w += dLon; r.e += dLon;
+  if (r.tag) r.tag = [r.tag[0] + dLat, r.tag[1] + dLon]; // 動かした番号の札も、いっしょに動かす
 }
 
 // 全体図の上に、分割図の枠と「1」などの札を出す（枠の線か札をドラッグすると、四角ごと動かせる）
@@ -2419,8 +2423,23 @@ function drawSheetRects() {
     const grip = o => L.rectangle(o, { color: '#0050d0', weight: 14, opacity: 0, fill: false, className: 'sheet-move' }).addTo(rectLayer);
     const grips = [grip(fbA)];
     grips.forEach(g => g.bindTooltip('ドラッグで枠ごと動かせます', { sticky: true, direction: 'top', offset: [0, -8] }));
-    const handle = L.marker(fb.getNorthWest(), { draggable: true, keyboard: false, zIndexOffset: 5000,
-      icon: L.divIcon({ className: 'sheet-handle', html: `<span title="ドラッグで枠ごと動かせます">${esc(sheetTitle(i))}</span>`, iconSize: [0, 0] }) }).addTo(rectLayer);
+    // 番号の札：ドラッグで札だけを動かせる（r.tag に札の左上の緯度経度を覚える）。四角の外に出すと、
+    // 札から四角のふちまで線を引き、ふちに点を付けて、どの区画の番号かわかるようにする。ダブルクリックで元の位置
+    const hb = r.tag ? L.latLng(r.tag) : fb.getNorthWest();
+    const handle = L.marker(hb, { draggable: true, keyboard: false, zIndexOffset: 5000,
+      icon: L.divIcon({ className: 'sheet-handle', html: `<span title="ドラッグで番号の位置を動かせます（ダブルクリックで元の位置）。枠を動かすときは、枠の線をドラッグします">${esc(sheetTitle(i))}</span>`, iconSize: [0, 0] }) }).addTo(rectLayer);
+    const tagLine = L.polyline([hb, hb], { pane: 'sheetPane', color: '#0050d0', weight: 2.5, interactive: false });
+    const tagDot = L.circleMarker(hb, { pane: 'sheetPane', radius: 4, color: '#fff', weight: 1.5, fillColor: '#0050d0', fillOpacity: 1, interactive: false });
+    const placeTagLine = (ll, d = [0, 0]) => {
+      const q = map.latLngToContainerPoint(ll), c = { x: q.x + 13, y: q.y + 12 }; // 札のまん中（画面の px）
+      const a = map.latLngToContainerPoint([fb.getNorth() + d[0], fb.getWest() + d[1]]), b = map.latLngToContainerPoint([fb.getSouth() + d[0], fb.getEast() + d[1]]);
+      if (c.x >= a.x && c.x <= b.x && c.y >= a.y && c.y <= b.y) { rectLayer.removeLayer(tagLine); rectLayer.removeLayer(tagDot); return; }
+      const n = map.containerPointToLatLng([Math.max(a.x, Math.min(b.x, c.x)), Math.max(a.y, Math.min(b.y, c.y))]);
+      tagLine.setLatLngs([map.containerPointToLatLng([c.x, c.y]), n]); tagDot.setLatLng(n);
+      if (!rectLayer.hasLayer(tagLine)) { tagLine.addTo(rectLayer); tagDot.addTo(rectLayer); }
+    };
+    placeTagLine(hb);
+    handle.on('dblclick', e => { L.DomEvent.stop(e); if (!r.tag) return; delete r.tag; drawSheetRects(); scheduleSave(); });
     // 右上の ×：この分割図を消す
     const del = L.marker(fb.getNorthEast(), { keyboard: false, zIndexOffset: 5500,
       icon: L.divIcon({ className: 'sheet-del', html: `<button type="button" title="分割図「${esc(sheetTitle(i))}」を消します">×</button>`, iconSize: [22, 22], iconAnchor: [30, -6] }) }).addTo(rectLayer);
@@ -2441,8 +2460,14 @@ function drawSheetRects() {
       scheduleSave();
       showMsg('mapMsg', `分割図「${sheetTitle(i)}」を動かしました。`, 'ok');
     };
-    handle.on('drag', () => { const ll = handle.getLatLng(); showShift([ll.lat - fb.getNorth(), ll.lng - fb.getWest()]); });
-    handle.on('dragend', () => { const ll = handle.getLatLng(); finishShift([ll.lat - fb.getNorth(), ll.lng - fb.getWest()]); });
+    handle.on('drag', () => placeTagLine(handle.getLatLng()));
+    handle.on('dragend', () => {
+      const ll = handle.getLatLng();
+      r.tag = [ll.lat, ll.lng];
+      scheduleSave();
+      drawSheetRects();
+      showMsg('mapMsg', `分割図「${sheetTitle(i)}」の番号を動かしました（四角の外に出したときは、四角のふちまで線でつなぎます。ダブルクリックで元の位置に戻ります）。`, 'ok');
+    });
     // 枠の線をドラッグ
     grips.forEach(g => g.on('mousedown', e => {
       if (drawing || (e.originalEvent && e.originalEvent.button)) return;
@@ -2456,7 +2481,8 @@ function drawSheetRects() {
         const ll = map.mouseEventToLatLng(ev);
         d = [ll.lat - p0.lat, ll.lng - p0.lng];
         showShift(d);
-        handle.setLatLng([fb.getNorth() + d[0], fb.getWest() + d[1]]);
+        handle.setLatLng([hb.lat + d[0], hb.lng + d[1]]);
+        placeTagLine(handle.getLatLng(), d);
       };
       const up = () => {
         document.removeEventListener('mousemove', move);
@@ -3207,6 +3233,7 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
   }
 
   // 全体図には、分割図の範囲を枠と「1」などで示す。矢印と番号の上に描き、番号の札は、写真の矢印や番号のない角に置く
+  const tagHits = [];
   const busy = !withMarks ? [] : byNumber().filter(p => p.lat != null).flatMap(p => {
     const q = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p);
     return [[q.x, q.y], [q.x + o.dx, q.y + o.dy]];
@@ -3227,10 +3254,23 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
     const W2 = bw / k, H2 = bh / k;
     const corners = [[a.x, a.y, 0], [b.x - W2, a.y, 0], [a.x, b.y - H2, 0], [b.x - W2, b.y - H2, 0]];
     const crowd = ([x, y, pen]) => busy.filter(([px, py]) => px > x - 16 && px < x + W2 + 16 && py > y - 16 && py < y + H2 + 16).length + pen;
-    const [cx, cy] = corners.reduce((best, c) => crowd(c) < crowd(best) ? c : best, corners[0]);
+    let [cx, cy] = corners.reduce((best, c) => crowd(c) < crowd(best) ? c : best, corners[0]);
+    if (r.tag) { const q = map.latLngToContainerPoint(r.tag); cx = q.x; cy = q.y; } // 動かした札（左上の位置）
+    // 札が四角の外にあるときは、札から四角のふちまで線を引き、ふちに点を付ける（どの区画の番号かわかるように）
+    const mx = cx + W2 / 2, my = cy + H2 / 2;
+    if (mx < a.x || mx > b.x || my < a.y || my > b.y) {
+      const nx = Math.max(a.x, Math.min(b.x, mx)), ny = Math.max(a.y, Math.min(b.y, my));
+      ctx.beginPath(); ctx.moveTo(mx * k, my * k); ctx.lineTo(nx * k, ny * k);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 4 * k; ctx.stroke();
+      ctx.strokeStyle = '#111'; ctx.lineWidth = 1.6 * k; ctx.stroke();
+      ctx.beginPath(); ctx.arc(nx * k, ny * k, 3.5 * k, 0, Math.PI * 2);
+      ctx.fillStyle = '#111'; ctx.fill(); ctx.lineWidth = 1.2 * k; ctx.strokeStyle = '#fff'; ctx.stroke();
+    }
+    tagHits.push({ i: r.i, x: cx, y: cy, w: W2, h: H2, a: [a.x, a.y], b: [b.x, b.y], nw: r.bounds.getNorthWest(), se: r.bounds.getSouthEast() });
     ctx.fillStyle = '#fff';
     ctx.fillRect(cx * k, cy * k, bw, bh);
     ctx.lineWidth = 2 * k;
+    ctx.strokeStyle = '#111';
     ctx.strokeRect(cx * k, cy * k, bw, bh);
     ctx.fillStyle = '#111';
     ctx.textAlign = 'center';
@@ -3255,10 +3295,12 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
     x2.drawImage(c, box.x * k, box.y * k, cw, ch, 0, 0, cw, ch); // 描いた範囲だけ（下の帯には地図を出さない）
     x2.strokeStyle = '#888'; x2.lineWidth = 1 * k; x2.strokeRect(0.5 * k, 0.5 * k, cw - 1 * k, ch - 1 * k);
     drawScaleGroup(x2, k, 0, box.h + gh - 4, mpp, scaleText);
+    c2.hits = { k, tags: tagHits };
     return c2;
   }
   const sp = scalePx(bsize);
   drawScaleGroup(ctx, k, box.x + sp.left, box.y + sp.bottom, mpp, scaleText);
+  c.hits = { k, tags: tagHits }; // 見る窓で、番号の札をつかむため（画面の px）
   return c;
 }
 // 位置図の出典（背景図だけのときは空）。図の中には入れず、Word では図のすぐ下に入れる
@@ -6624,7 +6666,15 @@ async function renderFigurePage(asShapes, caption) {
       as: arrowScale() / W, ls: labelScale() / W, labelPng: await labelPng(p.no),
       leader: g && { x1: X(pt.x + g.x1), y1: Y(pt.y + g.y1), x2: X(pt.x + g.x2), y2: Y(pt.y + g.y2), w: leaderW().line / W } });
   }
-  return { img: { blob: await canvasBlob(mc, 'image/png'), w: mc.width, h: mc.height, frac: box.w / size.x }, marks, caption, credit: mapCredit() };
+  // 見る窓で番号をつかむための位置（画像の px）。写真の番号の丸と、全体図の分割図の番号の札
+  const k = mc.hits ? mc.hits.k : 1, hits = { k, box, labels: [], tags: [], fig: sheetIdx };
+  if (!asShapes && marksOn) for (const p of byNumber().filter(q => q.lat != null)) {
+    const pt = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p);
+    if (pt.x < box.x || pt.y < box.y || pt.x > box.x + box.w || pt.y > box.y + box.h) continue;
+    hits.labels.push({ p, x: (pt.x + o.dx - box.x) * k, y: (pt.y + o.dy - box.y) * k, r: 12.5 * labelScale() * k, o: { dx: o.dx, dy: o.dy } });
+  }
+  if (mc.hits && !autoKeep) hits.tags = mc.hits.tags.map(t => ({ ...t, X: (t.x - box.x) * k, Y: (t.y - box.y) * k, W: t.w * k, H: t.h * k }));
+  return { img: { blob: await canvasBlob(mc, 'image/png'), w: mc.width, h: mc.height, frac: box.w / size.x }, marks, caption, credit: mapCredit(), hits };
 }
 // 分割図を描いていないときに、Word に入れる分割図を自動で決める（全体図を表示した状態で呼ぶ）。
 // 全体図で矢印と番号が詰まっている（近すぎる写真がある）か、全体図の外に写真があるときだけ、
@@ -6711,6 +6761,7 @@ async function makeMapPages(progress, opts = {}) {
     const figs = [{ idx: 0, caption: sheets.length ? '図　写真位置図（全体図）' : '図　写真位置図' },
       ...sheets.map((sh, i) => ({ idx: i + 1, caption: `図　写真位置図（${sheetTitle(i)}）` }))];
     for (const f of docxWithMap() ? figs : []) {
+      if (opts.only != null && f.idx !== opts.only) continue; // 見る窓で 1 枚だけ作り直すとき
       progress(sheets.length ? `写真位置図を作っています… ${f.idx ? `分割図 ${sheetTitle(f.idx - 1)}` : '全体図'}` : '写真位置図を作っています…');
       showFigure(f.idx);
       pages.push(await renderFigurePage(asShapes, f.caption));
@@ -6843,6 +6894,87 @@ function closeMapPreview() {
   previewUrls.forEach(u => URL.revokeObjectURL(u));
   previewUrls = [];
 }
+// 見る窓の 1 ページ分（図・出典・題名）を作り、図の上で番号をドラッグして動かせるようにする
+let previewNote = '';
+function fillPreviewPage(div, pg) {
+  const url = URL.createObjectURL(pg.img.blob);
+  previewUrls.push(url);
+  div.innerHTML = `<div class="mp-imgwrap"><img alt="" src="${url}" draggable="false"></div>${pg.credit ? `<div class="mp-credit">${esc(pg.credit)}</div>` : ''}<div class="mp-cap">${esc(pg.caption)}</div>`;
+  const wrap = div.querySelector('.mp-imgwrap'), img = wrap.querySelector('img'), h = pg.hits;
+  if (!h) return;
+  // 図の上の (クリックした所) にある、写真の番号の丸か、分割図の番号の札をさがす（画像の px）
+  const at = e => {
+    const r = img.getBoundingClientRect(), sc = r.width / img.naturalWidth;
+    const x = (e.clientX - r.left) / sc, y = (e.clientY - r.top) / sc;
+    let hit = null;
+    for (const T of h.tags) if (x >= T.X && x <= T.X + T.W && y >= T.Y && y <= T.Y + T.H) hit = { tag: T };
+    if (!hit) for (const L of h.labels) if (Math.hypot(x - L.x, y - L.y) <= L.r) hit = { label: L };
+    return { hit, sc };
+  };
+  wrap.addEventListener('pointermove', e => { if (!wrap.dragging) wrap.style.cursor = at(e).hit ? 'grab' : ''; });
+  wrap.addEventListener('pointerdown', e => {
+    if (previewing || e.button) return;
+    const { hit, sc } = at(e);
+    if (!hit) return;
+    e.preventDefault();
+    wrap.setPointerCapture(e.pointerId);
+    wrap.dragging = true;
+    wrap.style.cursor = 'grabbing';
+    // つかんだものの形（点線）を、ポインターについて動かす
+    const g = document.createElement('div');
+    g.className = 'mp-ghost' + (hit.tag ? ' tag' : '');
+    if (hit.tag) Object.assign(g.style, { left: hit.tag.X * sc + 'px', top: hit.tag.Y * sc + 'px', width: hit.tag.W * sc + 'px', height: hit.tag.H * sc + 'px' });
+    else Object.assign(g.style, { left: (hit.label.x - hit.label.r) * sc + 'px', top: (hit.label.y - hit.label.r) * sc + 'px', width: hit.label.r * 2 * sc + 'px', height: hit.label.r * 2 * sc + 'px' });
+    wrap.appendChild(g);
+    const x0 = e.clientX, y0 = e.clientY;
+    const move = ev => { g.style.transform = `translate(${ev.clientX - x0}px, ${ev.clientY - y0}px)`; };
+    const up = ev => {
+      wrap.removeEventListener('pointermove', move);
+      wrap.removeEventListener('pointerup', up);
+      wrap.dragging = false;
+      g.remove();
+      const dx = (ev.clientX - x0) / sc, dy = (ev.clientY - y0) / sc; // 画像の px
+      if (Math.hypot(dx, dy) * sc < 3) return;
+      if (hit.label) {
+        const L = hit.label;
+        L.p.label = { dx: Math.round(L.o.dx + dx / h.k), dy: Math.round(L.o.dy + dy / h.k) };
+      } else {
+        // 札の左上（画面の px）→ 緯度経度（四角の角の位置から、比で求める）
+        const T = hit.tag, cx = (T.X + dx) / h.k + h.box.x, cy = (T.Y + dy) / h.k + h.box.y;
+        const lat = T.nw.lat + (cy - T.a[1]) / (T.b[1] - T.a[1]) * (T.se.lat - T.nw.lat);
+        const lng = T.nw.lng + (cx - T.a[0]) / (T.b[0] - T.a[0]) * (T.se.lng - T.nw.lng);
+        if (sheetList[T.i]) sheetList[T.i].tag = [lat, lng];
+      }
+      scheduleSave();
+      redoPreviewPage(div, h.fig);
+    };
+    wrap.addEventListener('pointermove', move);
+    wrap.addEventListener('pointerup', up);
+  });
+  // ダブルクリック：元の位置に戻す
+  wrap.addEventListener('dblclick', e => {
+    if (previewing) return;
+    const { hit } = at(e);
+    if (!hit) return;
+    if (hit.label) { if (!hit.label.p.label) return; hit.label.p.label = null; }
+    else { const r = sheetList[hit.tag.i]; if (!r || !r.tag) return; delete r.tag; }
+    scheduleSave();
+    redoPreviewPage(div, h.fig);
+  });
+}
+// 見る窓の 1 枚だけを作り直す（番号を動かしたあと）
+async function redoPreviewPage(div, fig) {
+  if (previewing) return;
+  previewing = true;
+  $('mpMake').disabled = true;
+  $('mpNote').textContent = '図を作り直しています…';
+  try {
+    const pages = await makeMapPages(() => {}, { preview: true, only: fig });
+    if (pages[0]) fillPreviewPage(div, pages[0]);
+    $('mpNote').textContent = previewNote;
+  } catch (e) { $('mpNote').textContent = '図を作り直せませんでした。\n' + e.message; }
+  finally { previewing = false; $('mpMake').disabled = !dir; }
+}
 async function showMapPreview() {
   if (!map || !photos.length || previewing) return;
   $('mapPreview').classList.remove('hidden');
@@ -6861,17 +6993,17 @@ async function showMapPreview() {
     const pages = await makeMapPages(t => { $('mpNote').textContent = t; }, { preview: true });
     $('mpTitle').textContent = `Word に入る位置図（${planPaper().name}・${pages.length} 枚）`;
     for (const pg of pages) {
-      const url = URL.createObjectURL(pg.img.blob);
-      previewUrls.push(url);
       const div = document.createElement('div');
       div.className = 'mp-page';
-      div.innerHTML = `<img alt="" src="${url}">${pg.credit ? `<div class="mp-credit">${esc(pg.credit)}</div>` : ''}<div class="mp-cap">${esc(pg.caption)}</div>`;
+      fillPreviewPage(div, pg);
       $('mpBody').appendChild(div);
     }
     // お知らせは「〜しました」で書いてあるので、見るだけのときは「〜します」にする
     const notes = [mapNote.trim().replace(/ました/g, 'ます') || (pages.length > 1 ? '全体図と分割図が、この順番で Word に入ります。' : '全体図が Word に入ります。')];
     if ($('docxMarks').value === 'shape') notes.push('矢印と番号は、Word では動かせる図形として、図と同じ位置に入ります。');
-    $('mpNote').textContent = notes.join('\n');
+    notes.push('写真の番号と、全体図の分割図の番号は、この図の上でドラッグして動かせます（ダブルクリックで元の位置に戻ります）。');
+    previewNote = notes.join('\n');
+    $('mpNote').textContent = previewNote;
   } catch (e) {
     $('mpNote').textContent = '位置図を作れませんでした。\n' + e.message;
   } finally {
