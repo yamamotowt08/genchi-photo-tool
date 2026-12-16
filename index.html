@@ -174,6 +174,8 @@ if (typeof exports === 'object' && typeof module === 'object') {
   .bridge-text .bt { position: absolute; left: 0; top: 0; white-space: nowrap; transform-origin: 0 50%; font: bold 12px/14px "Noto Sans CJK JP", "Yu Gothic", "Meiryo", sans-serif; color: #8b1530;
     text-shadow: -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 1px 1px 0 #fff, 0 0 3px #fff; }
   .bridge-text.movable .bt { pointer-events: auto; cursor: grab; }
+  .bridge-text .bdel { display: none; margin-left: 4px; width: 17px; height: 17px; padding: 0; line-height: 15px; font-size: 12px; font-weight: 700; color: #fff; background: #c62828; border: 1px solid #fff; border-radius: 3px; cursor: pointer; vertical-align: middle; text-shadow: none; }
+  .bridge-text.movable .bt:hover .bdel { display: inline-block; }
   .leaflet-dragging .bridge-text.movable .bt { cursor: grabbing; }
   .qmap-url { margin-top: 8px; font-size: 13px; }
   .qmap-url summary { cursor: pointer; color: var(--muted); }
@@ -385,6 +387,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
   .mp-page { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 12px; }
   .mp-page img { max-width: 100%; max-height: 68vh; display: block; margin: 0 auto; border: 1px solid #bbb; }
   .mp-cap { color: #222; font-size: 13px; text-align: center; margin-top: 6px; }
+  .mp-credit { color: #444; font-size: 11px; text-align: right; margin-top: 2px; }
   .mp-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--line); }
 
   /* 写真台帳 */
@@ -495,7 +498,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
       <div class="map-tools main-tools">
         <label class="inline">地図 <select id="mapLayer"><option value="std">標準地図</option><option value="pale">淡色地図</option><option value="photo">写真</option><option value="fgd">基盤地図情報</option><option value="qchizu">全国Q地図</option><optgroup label="背景図"><option value="bg" disabled>背景図だけ</option><option value="bgpale" disabled>背景図＋淡色地図</option><option value="bgstd" disabled>背景図＋標準地図</option><option value="bgphoto" disabled>背景図＋写真</option></optgroup></select></label>
         <label class="inline" title="全国Q地図の「全国橋梁マップ（2018年度）」の橋の名前と読みを、地図に重ねます（画像・Word にも入ります）。地図を拡大したとき（縮尺 1:10,000 くらいより詳しいとき）に出ます"><input type="checkbox" id="mapBridges">橋の名前<span id="bridgeHint" class="sub"></span></label>
-        <button id="bridgeReset" class="small hidden" title="動かした橋の名前を、全部、点の右の最初の位置に戻します">橋の名前を戻す</button>
+        <button id="bridgeReset" class="small hidden" title="動かした橋の名前と、消した橋の名前を、全部最初に戻します">橋の名前を戻す</button>
         <button id="mapFit" title="写真が全部入るように表示します">全体を表示</button>
         <label id="sheetViewWrap" class="hidden inline">表示する図 <select id="sheetView"></select></label>
         <span id="scaleInfo" class="sub"></span>
@@ -718,7 +721,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.49.0';
+const TOOL_VERSION = '1.50.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -1639,10 +1642,11 @@ async function bridgesIn(m) {
   if ((x1 - x0 + 1) * (y1 - y0 + 1) > 150) return [];
   const jobs = [];
   for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) jobs.push(bridgeTile(x, y));
-  return (await Promise.all(jobs)).flat().filter(br => b.contains([br.lat, br.lon]));
+  return (await Promise.all(jobs)).flat().filter(br => b.contains([br.lat, br.lon]) && !bridgeHidden[bridgeKey(br)]);
 }
 // 橋の名前は、ドラッグで動かせる。動かした位置は、点からのずれ（画面の px）で覚える
 let bridgeOffsets = {};
+let bridgeHidden = {}; // 消した橋（キー → 1）
 const BRIDGE_COLOR = '#8b1530', BRIDGE_DEF = { dx: 10, dy: 1 }, BRIDGE_FONT = 12, BRIDGE_LH = 14;
 const bridgeKey = br => `${br.lat.toFixed(6)},${br.lon.toFixed(6)}`;
 const bridgeOff = br => bridgeOffsets[bridgeKey(br)] || BRIDGE_DEF;
@@ -1682,7 +1686,7 @@ function attachBridges(m, f = 1) {
         icon: L.divIcon({ className: 'bridge-label', iconSize: [0, 0], iconAnchor: [0, 0], html: `<span class="bd" style="transform:translate(-50%,-50%) scale(${f})"></span>` }) }));
       const tm = L.marker(m.containerPointToLatLng([p0.x + o.dx * f, p0.y + o.dy * f]), { interactive: edit, draggable: edit, keyboard: false, zIndexOffset: -1900,
         icon: L.divIcon({ className: 'bridge-text' + (edit ? ' movable' : ''), iconSize: [0, 0], iconAnchor: [0, 0],
-          html: `<span class="bt" style="transform:translateY(-50%) scale(${f})"${edit ? ' title="ドラッグで動かせます"' : ''}>${esc(t)}</span>` }) });
+          html: `<span class="bt" style="transform:translateY(-50%) scale(${f})"${edit ? ' title="ドラッグで動かせます。× で、この橋の名前を消します"' : ''}>${esc(t)}${edit ? '<button type="button" class="bdel" title="この橋の名前を消す">×</button>' : ''}</span>` }) });
       if (edit) {
         tm.on('drag', () => { const q = m.latLngToContainerPoint(tm.getLatLng()); setLine({ dx: q.x - p0.x, dy: q.y - p0.y }); });
         tm.on('dragend', () => {
@@ -1694,6 +1698,14 @@ function attachBridges(m, f = 1) {
         });
       }
       g.addLayer(tm);
+      if (edit) {
+        // 名前の右の ×（マウスを乗せると出る）：この橋を消す。× を押してもドラッグにならないようにする
+        const btn = tm.getElement() && tm.getElement().querySelector('.bdel');
+        if (btn) {
+          L.DomEvent.on(btn, 'mousedown touchstart pointerdown', L.DomEvent.stopPropagation);
+          L.DomEvent.on(btn, 'click', e => { L.DomEvent.stop(e); hideBridge(br); });
+        }
+      }
     }
     if (edit) $('bridgeHint').textContent = bridgeOn() && bridgeTooFar(map) ? '（縮尺 1:10,000 より詳しくすると出ます）' : '';
   };
@@ -1701,7 +1713,15 @@ function attachBridges(m, f = 1) {
   update();
   return { update, remove: () => { m.off('moveend', update); m.removeLayer(g); } };
 }
-function showBridgeReset() { $('bridgeReset').classList.toggle('hidden', !bridgeOn() || !Object.keys(bridgeOffsets).length); }
+function showBridgeReset() { $('bridgeReset').classList.toggle('hidden', !bridgeOn() || !(Object.keys(bridgeOffsets).length || Object.keys(bridgeHidden).length)); }
+function hideBridge(br) {
+  bridgeHidden[bridgeKey(br)] = 1;
+  if (bridgeOverlay) bridgeOverlay.update();
+  showBridgeReset();
+  scheduleGallery();
+  scheduleSave();
+  showMsg('mapMsg', `「${br.name}」の名前を消しました（Ctrl+Z か「橋の名前を戻す」で戻せます）。`, 'ok');
+}
 // 画像・Word の位置図に、橋の名前を描く（画面と同じ大きさの割合で。動かした位置と引き出し線も）
 function drawBridges(ctx, list, k) {
   ctx.save();
@@ -2052,7 +2072,7 @@ function applyQmap(q, here = qmapCovers(q)) {
 }
 $('qmapFind').addEventListener('input', renderQlist);
 $('mapBridges').addEventListener('change', () => { if (bridgeOverlay) bridgeOverlay.update(); showBridgeReset(); scheduleGallery(); scheduleSave(); });
-$('bridgeReset').onclick = () => { bridgeOffsets = {}; if (bridgeOverlay) bridgeOverlay.update(); showBridgeReset(); scheduleGallery(); scheduleSave(); };
+$('bridgeReset').onclick = () => { bridgeOffsets = {}; bridgeHidden = {}; if (bridgeOverlay) bridgeOverlay.update(); showBridgeReset(); scheduleGallery(); scheduleSave(); };
 $('qmapSel').addEventListener('change', () => { const it = qlist && qlist[+$('qmapSel').value]; if ($('qmapSel').value !== '' && it) useQlistItem(it); });
 async function useQmap() {
   // URL と出典を逆の欄に貼ったときは入れかえる
@@ -2126,7 +2146,7 @@ function mapState() {
   // 分割図を表示中でも、保存するのは全体図の表示範囲
   const ov = docxKeep ? docxKeep : sheetIdx && overallView ? overallView : { center: map.getCenter(), zoom: map.getZoom() };
   const c = L.latLng(ov.center);
-  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bridgeOffsets, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
+  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bridgeOffsets, bridgeHidden, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
 }
 function applyMapState() {
   if (!map) return;
@@ -2135,6 +2155,7 @@ function applyMapState() {
     qmap = m.qmap || null;
     $('mapBridges').checked = !!m.bridges;
     bridgeOffsets = m.bridgeOffsets || {};
+    bridgeHidden = m.bridgeHidden || {};
     showBridgeReset();
     if (LAYERS[m.layer]) { $('mapLayer').value = m.layer; setLayer(m.layer); }
     if (m.scale) $('mapScale').value = m.scale;
@@ -2159,6 +2180,7 @@ function applyMapState() {
   }
   sheetList = (m && m.sheetList) || [];
   bridgeOffsets = (m && m.bridgeOffsets) || {};
+  bridgeHidden = (m && m.bridgeHidden) || {};
   northPos = (m && m.northPos) || null;
   scalePos = (m && m.scalePos) || null;
   sheetIdx = 0; overallView = null;
@@ -3198,50 +3220,28 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
   const np = northPx(bsize);
   drawNorth(ctx, (box.x + np.x) * k, (box.y + np.y) * k, k);
   const mpp = mppAt(z, map.getCenter().lat), scaleText = opts.scale ? `縮尺 ${fmtScale(opts.scale)}（${planPaper().name}）` : '';
-  // 出典（背景図だけのときは出さない）
-  const base = creditOf($('mapLayer').value), credit = bridgeOn() ? (base ? `${base}、${BRIDGE_CREDIT}` : `出典：${BRIDGE_CREDIT}`) : base;
-  const wrap = (text, maxW) => {
-    const out = [];
-    let line = '';
-    for (const ch of text) {
-      if (line && ctx.measureText(line + ch).width > maxW) { out.push(line); line = ''; }
-      line += ch;
-    }
-    out.push(line);
-    return out;
-  };
+  // 出典は図の中には入れない（Word では図のすぐ下に文字で入れる。mapCredit() を使う）
   if (opts.crop) {
-    // 描いた範囲で切り出した図：地図が小さいので、縮尺・スケールバー・出典は、地図の下の帯に出す（地図にかぶらないように）
+    // 描いた範囲で切り出した図：地図が小さいので、縮尺・スケールバーは、地図の下の帯に出す（地図にかぶらないように）
     const cw = Math.round(box.w * k), ch = Math.round(box.h * k);
-    ctx.font = `${11 * k}px sans-serif`;
-    const cl = credit ? wrap(credit, cw - 12 * k) : [];
     const c2 = document.createElement('canvas');
     const gh = scaleText ? 70 : 40; // 縮尺の文字とスケールバーの高さ（画面の px）
-    c2.width = cw; c2.height = ch + Math.round(gh * k + (cl.length ? cl.length * 15 * k + 6 * k : 0));
+    c2.width = cw; c2.height = ch + Math.round(gh * k);
     const x2 = c2.getContext('2d');
     x2.fillStyle = '#fff'; x2.fillRect(0, 0, c2.width, c2.height);
     x2.drawImage(c, box.x * k, box.y * k, cw, ch, 0, 0, cw, ch); // 描いた範囲だけ（下の帯には地図を出さない）
     x2.strokeStyle = '#888'; x2.lineWidth = 1 * k; x2.strokeRect(0.5 * k, 0.5 * k, cw - 1 * k, ch - 1 * k);
     drawScaleGroup(x2, k, 0, box.h + gh - 4, mpp, scaleText);
-    x2.font = `${11 * k}px sans-serif`; x2.fillStyle = '#333'; x2.textBaseline = 'middle';
-    cl.forEach((t, i) => x2.fillText(t, 6 * k, ch + gh * k + 15 * k * (i + 0.5)));
     return c2;
   }
   const sp = scalePx(bsize);
   drawScaleGroup(ctx, k, box.x + sp.left, box.y + sp.bottom, mpp, scaleText);
-  const cropped = () => c;
-  if (!credit) return cropped();
-  const RX = (box.x + box.w) * k, BY = (box.y + box.h) * k;
-  ctx.font = `${11 * k}px sans-serif`;
-  // 長い出典（貼った地図など）は、左下のスケールバーにかからないよう、図の横幅の 6 割で折り返す
-  const lines = wrap(credit, box.w * k * 0.6);
-  const tw = Math.max(...lines.map(t => ctx.measureText(t).width)), lh = 15 * k, bh = lines.length * lh + 7 * k;
-  ctx.fillStyle = 'rgba(255,255,255,.85)';
-  ctx.fillRect(RX - tw - 16 * k, BY - bh, tw + 16 * k, bh);
-  ctx.fillStyle = '#333';
-  ctx.textBaseline = 'middle';
-  lines.forEach((t, i) => ctx.fillText(t, RX - tw - 8 * k, BY - bh + 3.5 * k + lh * (i + 0.5)));
-  return cropped();
+  return c;
+}
+// 位置図の出典（背景図だけのときは空）。図の中には入れず、Word では図のすぐ下に入れる
+function mapCredit() {
+  const base = creditOf($('mapLayer').value);
+  return bridgeOn() ? (base ? `${base}、${BRIDGE_CREDIT}` : `出典：${BRIDGE_CREDIT}`) : base;
 }
 function drawNorth(ctx, x, y, k) {
   ctx.save();
@@ -3280,6 +3280,7 @@ function drawScaleGroup(ctx, k, left, bottom, mpp, text) {
 }
 const canvasBlob = (c, type, q) => new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('画像を作れませんでした。')), type, q));
 
+const pngCreditNote = () => mapCredit() ? `\n出典は画像の中に入れていません。報告書などに使うときは「${mapCredit()}」を書き添えてください。` : '';
 $('mapPng').onclick = async () => {
   if (!dir) return;
   // フォルダを選ばずに写真を選んだときは、保存先を選んでもらう
@@ -3296,12 +3297,12 @@ $('mapPng').onclick = async () => {
     const blob = await canvasBlob(await renderMapCanvas(true, { scale: figScale(), rects: sheetIdx === 0 ? sheetRects() : [], crop: sheetCropBox() }), 'image/png');
     if (target) {
       const w = await target.createWritable(); await w.write(blob); await w.close();
-      showMsg('mapMsg', `「${target.name}」を保存しました。`, 'ok');
+      showMsg('mapMsg', `「${target.name}」を保存しました。` + pngCreditNote(), 'ok');
     } else {
       if (!(await ensurePermission())) throw new Error('フォルダへの書き込みが許可されませんでした。');
       const name = `写真位置図_${stamp()}.png`;
       await writeFile(name, blob);
-      showMsg('mapMsg', `フォルダに「${name}」を保存しました。`, 'ok');
+      showMsg('mapMsg', `フォルダに「${name}」を保存しました。` + pngCreditNote(), 'ok');
     }
   } catch (e) { showMsg('mapMsg', e.message, 'err'); }
   finally { $('mapPng').disabled = false; }
@@ -6255,9 +6256,10 @@ function applyDocState(st) {
     const m = st.map;
     if (m && map) {
       const qChanged = JSON.stringify(m.qmap || null) !== JSON.stringify(qmap);
-      if ($('mapBridges').checked !== !!m.bridges || JSON.stringify(m.bridgeOffsets || {}) !== JSON.stringify(bridgeOffsets)) {
+      if ($('mapBridges').checked !== !!m.bridges || JSON.stringify(m.bridgeOffsets || {}) !== JSON.stringify(bridgeOffsets) || JSON.stringify(m.bridgeHidden || {}) !== JSON.stringify(bridgeHidden)) {
         $('mapBridges').checked = !!m.bridges;
         bridgeOffsets = m.bridgeOffsets || {};
+        bridgeHidden = m.bridgeHidden || {};
         if (bridgeOverlay) bridgeOverlay.update();
         showBridgeReset();
         scheduleGallery();
@@ -6488,6 +6490,8 @@ async function buildDocx(pages, entries, layout = { rows: 3, cols: 1, plan: PAPE
     // 図を置く段落は、行の高さをごく小さくする（文字が大きいときに、図の下の題名が次のページに押し出されないように）
     body += `<w:p><w:pPr>${brk}<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr>${runs}</w:p>`;
   }
+  // 出典は、図の中ではなく、図のすぐ下に小さい文字で入れる
+  if (pg.credit) body += `<w:p><w:pPr><w:jc w:val="right"/><w:spacing w:before="0" w:after="0"/></w:pPr><w:r><w:rPr><w:sz w:val="14"/><w:szCs w:val="14"/></w:rPr><w:t xml:space="preserve">${xml(pg.credit)}</w:t></w:r></w:p>`;
   body += para(pg.caption, '<w:jc w:val="center"/>' + (pi === pages.length - 1 && entries.length ? SECT_MAP : ''));
   });
 
@@ -6597,7 +6601,7 @@ async function renderFigurePage(asShapes, caption) {
       as: arrowScale() / W, ls: labelScale() / W, labelPng: await labelPng(p.no),
       leader: g && { x1: X(pt.x + g.x1), y1: Y(pt.y + g.y1), x2: X(pt.x + g.x2), y2: Y(pt.y + g.y2), w: leaderW().line / W } });
   }
-  return { img: { blob: await canvasBlob(mc, 'image/png'), w: mc.width, h: mc.height, frac: box.w / size.x }, marks, caption };
+  return { img: { blob: await canvasBlob(mc, 'image/png'), w: mc.width, h: mc.height, frac: box.w / size.x }, marks, caption, credit: mapCredit() };
 }
 // 分割図を描いていないときに、Word に入れる分割図を自動で決める（全体図を表示した状態で呼ぶ）。
 // 全体図で矢印と番号が詰まっている（近すぎる写真がある）か、全体図の外に写真があるときだけ、
@@ -6837,7 +6841,7 @@ async function showMapPreview() {
       previewUrls.push(url);
       const div = document.createElement('div');
       div.className = 'mp-page';
-      div.innerHTML = `<img alt="" src="${url}"><div class="mp-cap">${esc(pg.caption)}</div>`;
+      div.innerHTML = `<img alt="" src="${url}">${pg.credit ? `<div class="mp-credit">${esc(pg.credit)}</div>` : ''}<div class="mp-cap">${esc(pg.caption)}</div>`;
       $('mpBody').appendChild(div);
     }
     // お知らせは「〜しました」で書いてあるので、見るだけのときは「〜します」にする
