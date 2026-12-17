@@ -310,6 +310,7 @@
   .mp-page img { max-width: 100%; max-height: 68vh; display: block; margin: 0 auto; border: 1px solid #bbb; }
   .mp-ghost { position: absolute; border: 2px dashed #0050d0; border-radius: 50%; background: rgba(255,255,255,.45); pointer-events: none; box-sizing: border-box; }
   .mp-ghost.tag { border-radius: 2px; }
+  .mp-grabline { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
   .mp-cap { color: #222; font-size: 13px; text-align: center; margin-top: 6px; }
   .mp-credit { color: #444; font-size: 11px; text-align: right; margin-top: 2px; }
   .mp-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--line); }
@@ -1639,7 +1640,7 @@ let autoTimer = null;
 function scheduleAuto() { clearTimeout(autoTimer); autoTimer = setTimeout(runAuto, 150); }
 function runAuto() {
   if (!map || rendering) return;
-  autoMain = autoOn() ? computeAvoid(map, 1) : new Map();
+  autoMain = autoOn() ? computeAvoid(map, viewF) : new Map();
   markers.forEach((m, p) => refreshMarker(p));
 }
 
@@ -2554,7 +2555,7 @@ function applyFigureScale() {
   const S = figScale();
   lockZoom(!!S);
   if (S) {
-    const c = map.getCenter(), z = zoomForScale(S, c.lat);
+    const c = map.getCenter(), z = zoomForScale(S, c.lat) + Math.log2(viewF);
     if (Math.abs(map.getZoom() - z) > 1e-6) map.setView(c, z, { animate: false });
   }
   updateScaleInfo();
@@ -2567,6 +2568,9 @@ function updateScaleInfo() {
   $('scaleInfo').textContent = S ? fmtScale(S) : `約 ${fmtScale(nice)}`;
   $('scaleInfo').title = `${planPaper().name} で印刷したときの縮尺です`;
 }
+// 画面で分割図を見るときの拡大の倍率。描いた範囲が画面いっぱいになるように拡大して見せ、矢印と番号も同じ倍率で
+// 大きく描く（印刷と同じ見え方のまま大きくなる）。Word や画像を作るとき（rendering）は 1
+let viewF = 1;
 function showFigure(idx) {
   if (drawing) endDraw();
   const from = sheetIdx;
@@ -2577,11 +2581,20 @@ function showFigure(idx) {
     // 前は、一度分割図を開くと、そのあと全体図を動かしても Word には古い表示の全体図が入っていた）
     if (from !== 0 && overallView) map.setView(overallView.center, overallView.zoom, { animate: false });
   } else {
-    const sh = sheets[idx - 1];
-    map.setView(sh.center, zoomForScale(sh.S, sh.center[0]), { animate: false });
+    const sh = sheets[idx - 1], zs = zoomForScale(sh.S, sh.center[0]);
+    let z = zs;
+    viewF = 1;
+    if (!rendering) {
+      const zf = map.getBoundsZoom(sheetPrintBounds(idx - 1), false, L.point(40, 40));
+      if (zf > zs + 0.05) { z = Math.min(zf, zs + 3); viewF = Math.pow(2, z - zs); }
+    }
+    map.setView(sh.center, z, { animate: false });
   }
+  if (idx === 0) viewF = 1;
   $('sheetView').value = String(idx);
   applyFigureScale();
+  markers.forEach((m, p) => refreshMarker(p));
+  if (!rendering) scheduleAuto();
   drawSheetRects();
   document.querySelectorAll('.gal-card').forEach((c, i) => c.classList.toggle('sel', i + 1 === idx));
 }
@@ -2780,16 +2793,16 @@ $('scaleSheet').addEventListener('change', () => { refreshSheets(); scheduleSave
 $('sheetView').addEventListener('change', () => showFigure(+$('sheetView').value));
 
 function arrowIcon(p) {
-  const s = 100 * arrowScale();
-  return L.divIcon({ className: 'pm', html: arrowSvg(p.dir, arrowScale(), p === selected, arrowLen(p)), iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
+  const s = 100 * arrowScale() * viewF;
+  return L.divIcon({ className: 'pm', html: arrowSvg(p.dir, arrowScale() * viewF, p === selected, arrowLen(p)), iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
 }
 function labelIcon(p) {
-  const s = 30 * labelScale();
-  return L.divIcon({ className: 'pm', html: labelSvg(p.no, labelScale(), p === selected), iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
+  const s = 30 * labelScale() * viewF;
+  return L.divIcon({ className: 'pm', html: labelSvg(p.no, labelScale() * viewF, p === selected), iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
 }
 function labelLatLng(p) {
   const a = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p);
-  return map.containerPointToLatLng([a.x + o.dx, a.y + o.dy]);
+  return map.containerPointToLatLng([a.x + o.dx * viewF, a.y + o.dy * viewF]);
 }
 function renderMarkers() {
   if (!map) return;
@@ -2817,11 +2830,17 @@ function renderMarkers() {
     });
     arrow.on('click', () => { select(p, true); openViewer(p); });
     // 番号だけを動かす
-    label.on('dragstart', () => select(p, false));
-    label.on('drag', () => placeLeader(p, map.latLngToContainerPoint(label.getLatLng())));
+    // 番号をつかんでいる間は、その写真の矢印を目立たせ、番号から矢印の根元まで青い点線を引く（どの矢印の番号かわかるように）
+    let grab = null;
+    label.on('dragstart', () => {
+      select(p, false);
+      grab = L.polyline([[p.lat, p.lon], label.getLatLng()], { pane: 'sheetPane', color: '#0050d0', weight: 2.5, dashArray: '6 5', interactive: false }).addTo(map);
+    });
+    label.on('drag', () => { placeLeader(p, map.latLngToContainerPoint(label.getLatLng())); if (grab) grab.setLatLngs([[p.lat, p.lon], label.getLatLng()]); });
     label.on('dragend', () => {
+      if (grab) { map.removeLayer(grab); grab = null; }
       const a = map.latLngToContainerPoint([p.lat, p.lon]), l = map.latLngToContainerPoint(label.getLatLng());
-      p.label = { dx: Math.round(l.x - a.x), dy: Math.round(l.y - a.y) };
+      p.label = { dx: Math.round((l.x - a.x) / viewF), dy: Math.round((l.y - a.y) / viewF) };
       placeLeader(p);
       updateMapItem(p);
       scheduleSave();
@@ -2837,10 +2856,10 @@ function renderMarkers() {
 function placeLeader(p, lp) {
   const m = markers.get(p);
   if (!m || !map) return;
-  const a = map.latLngToContainerPoint([p.lat, p.lon]);
-  const g = leaderLine(p, lp ? { dx: lp.x - a.x, dy: lp.y - a.y } : labelOffset(p));
+  const a = map.latLngToContainerPoint([p.lat, p.lon]), F = viewF;
+  const g = leaderLine(p, lp ? { dx: (lp.x - a.x) / F, dy: (lp.y - a.y) / F } : labelOffset(p));
   if (!g) { if (m.leader) { m.leader.forEach(x => map.removeLayer(x)); m.leader = null; } return; }
-  const ll = [map.containerPointToLatLng([a.x + g.x1, a.y + g.y1]), map.containerPointToLatLng([a.x + g.x2, a.y + g.y2])], lw = leaderW();
+  const ll = [map.containerPointToLatLng([a.x + g.x1 * F, a.y + g.y1 * F]), map.containerPointToLatLng([a.x + g.x2 * F, a.y + g.y2 * F])], lw = { halo: leaderW().halo * F, line: leaderW().line * F };
   if (!m.leader) m.leader = ['#fff', labelColor()].map(color => L.polyline(ll, { color, opacity: 1, lineCap: 'round', interactive: false }).addTo(map));
   m.leader[0].setLatLngs(ll).setStyle({ weight: lw.halo });
   m.leader[1].setLatLngs(ll).setStyle({ weight: lw.line, color: labelColor() });
@@ -2869,7 +2888,7 @@ function refreshMarker(p) {
 /* ----- 選んだ矢印の先の ⟳ をドラッグして、向きを変える ----- */
 let rotHandle = null, rotating = false;
 function tipLatLng(p) {
-  const a = map.latLngToContainerPoint([p.lat, p.lon]), t = norm360(p.dir) * Math.PI / 180, r = (47 - 39 * (1 - arrowLen(p))) * arrowScale();
+  const a = map.latLngToContainerPoint([p.lat, p.lon]), t = norm360(p.dir) * Math.PI / 180, r = (47 - 39 * (1 - arrowLen(p))) * arrowScale() * viewF;
   return map.containerPointToLatLng([a.x + Math.sin(t) * r, a.y - Math.cos(t) * r]);
 }
 function placeRotHandle() {
@@ -3359,7 +3378,14 @@ $('mapPng').onclick = async () => {
   $('mapPng').disabled = true;
   showMsg('mapMsg', '位置図の画像を作っています…');
   try {
-    const blob = await canvasBlob(await renderMapCanvas(true, { scale: figScale(), rects: sheetIdx === 0 ? sheetRects() : [], crop: sheetCropBox() }), 'image/png');
+    // 分割図を拡大して見ているときは、本当の縮尺の表示に戻してから画像にする
+    let mc;
+    if (sheetIdx && viewF !== 1) {
+      rendering = true;
+      try { showFigure(sheetIdx); mc = await renderMapCanvas(true, { scale: figScale(), rects: [], crop: sheetCropBox() }); }
+      finally { rendering = false; showFigure(sheetIdx); }
+    } else mc = await renderMapCanvas(true, { scale: figScale(), rects: sheetIdx === 0 ? sheetRects() : [], crop: sheetCropBox() });
+    const blob = await canvasBlob(mc, 'image/png');
     if (target) {
       const w = await target.createWritable(); await w.write(blob); await w.close();
       showMsg('mapMsg', `「${target.name}」を保存しました。` + pngCreditNote(), 'ok');
@@ -6671,7 +6697,7 @@ async function renderFigurePage(asShapes, caption) {
   if (!asShapes && marksOn) for (const p of byNumber().filter(q => q.lat != null)) {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p);
     if (pt.x < box.x || pt.y < box.y || pt.x > box.x + box.w || pt.y > box.y + box.h) continue;
-    hits.labels.push({ p, x: (pt.x + o.dx - box.x) * k, y: (pt.y + o.dy - box.y) * k, r: 12.5 * labelScale() * k, o: { dx: o.dx, dy: o.dy } });
+    hits.labels.push({ p, x: (pt.x + o.dx - box.x) * k, y: (pt.y + o.dy - box.y) * k, rx: (pt.x - box.x) * k, ry: (pt.y - box.y) * k, r: 12.5 * labelScale() * k, o: { dx: o.dx, dy: o.dy } });
   }
   if (mc.hits && !autoKeep) hits.tags = mc.hits.tags.map(t => ({ ...t, X: (t.x - box.x) * k, Y: (t.y - box.y) * k, W: t.w * k, H: t.h * k }));
   return { img: { blob: await canvasBlob(mc, 'image/png'), w: mc.width, h: mc.height, frac: box.w / size.x }, marks, caption, credit: mapCredit(), hits };
@@ -6782,8 +6808,8 @@ async function makeMapPages(progress, opts = {}) {
       overallView = null;
       docxKeep = null;
     }
-    showFigure(startIdx);
     rendering = false;
+    showFigure(startIdx); // 画面の表示に戻す（分割図なら、また拡大して見せる）
     scheduleAuto(); // 画面の表示に合わせて、重なりをよけ直す
   }
   // 保存したときのお知らせに添える
@@ -6926,13 +6952,28 @@ function fillPreviewPage(div, pg) {
     if (hit.tag) Object.assign(g.style, { left: hit.tag.X * sc + 'px', top: hit.tag.Y * sc + 'px', width: hit.tag.W * sc + 'px', height: hit.tag.H * sc + 'px' });
     else Object.assign(g.style, { left: (hit.label.x - hit.label.r) * sc + 'px', top: (hit.label.y - hit.label.r) * sc + 'px', width: hit.label.r * 2 * sc + 'px', height: hit.label.r * 2 * sc + 'px' });
     wrap.appendChild(g);
+    // 写真の番号をつかんだときは、その写真の矢印の根元まで青い点線を引き、根元に丸を付ける（どの矢印の番号かわかるように）
+    let gl = null;
+    if (hit.label) {
+      const NS = 'http://www.w3.org/2000/svg', L = hit.label;
+      gl = document.createElementNS(NS, 'svg');
+      gl.setAttribute('class', 'mp-grabline');
+      gl.setAttribute('width', img.clientWidth); gl.setAttribute('height', img.clientHeight);
+      gl.innerHTML = `<circle cx="${L.rx * sc}" cy="${L.ry * sc}" r="9" fill="none" stroke="#0050d0" stroke-width="3"/>` +
+        `<line x1="${L.rx * sc}" y1="${L.ry * sc}" x2="${L.x * sc}" y2="${L.y * sc}" stroke="#0050d0" stroke-width="2.5" stroke-dasharray="6 5"/>`;
+      wrap.appendChild(gl);
+    }
     const x0 = e.clientX, y0 = e.clientY;
-    const move = ev => { g.style.transform = `translate(${ev.clientX - x0}px, ${ev.clientY - y0}px)`; };
+    const move = ev => {
+      g.style.transform = `translate(${ev.clientX - x0}px, ${ev.clientY - y0}px)`;
+      if (gl) { const ln = gl.querySelector('line'); ln.setAttribute('x2', hit.label.x * sc + ev.clientX - x0); ln.setAttribute('y2', hit.label.y * sc + ev.clientY - y0); }
+    };
     const up = ev => {
       wrap.removeEventListener('pointermove', move);
       wrap.removeEventListener('pointerup', up);
       wrap.dragging = false;
       g.remove();
+      if (gl) gl.remove();
       const dx = (ev.clientX - x0) / sc, dy = (ev.clientY - y0) / sc; // 画像の px
       if (Math.hypot(dx, dy) * sc < 3) return;
       if (hit.label) {
