@@ -553,6 +553,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
           <button id="overlayReset" title="方位記号とスケールバーを、最初の位置に戻します">方位・スケールを戻す</button>
           <span class="pos-order" title="写真の場所をもとに、番号を 1 から振り直します（ファイル名は変えません。Ctrl+Z で戻せます）"><select class="pos-order-mode">
             <option value="route-n">道や川に沿って（北か西の端から）</option><option value="route-s">道や川に沿って（南か東の端から）</option>
+            <option value="river-up">川の下流から上流へ（地図の川で）</option><option value="river-down">川の上流から下流へ（地図の川で）</option>
             <option value="ns">北から南へ</option><option value="sn">南から北へ</option><option value="we">西から東へ</option><option value="ew">東から西へ</option>
           </select><button class="pos-order-go">位置の順に番号を振る</button></span>
           <button class="order-reset hidden">番号をファイル名の順に戻す</button>
@@ -666,6 +667,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
         <span id="ledgerCount" class="muted"></span>
         <span class="pos-order" title="写真の場所をもとに、番号を 1 から振り直します（ファイル名は変えません。Ctrl+Z で戻せます）"><select class="pos-order-mode">
             <option value="route-n">道や川に沿って（北か西の端から）</option><option value="route-s">道や川に沿って（南か東の端から）</option>
+            <option value="river-up">川の下流から上流へ（地図の川で）</option><option value="river-down">川の上流から下流へ（地図の川で）</option>
             <option value="ns">北から南へ</option><option value="sn">南から北へ</option><option value="we">西から東へ</option><option value="ew">東から西へ</option>
           </select><button class="pos-order-go">位置の順に番号を振る</button></span>
         <button class="order-reset hidden">番号をファイル名の順に戻す</button>
@@ -730,7 +732,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.58.0';
+const TOOL_VERSION = '1.59.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -6311,14 +6313,192 @@ function routeOrder(pts) {
   }
   return path;
 }
-function orderByPosition(mode) {
+/* ----- 地図の川（国土地理院の河川中心線）に沿って並べる ----- */
+const RIVER_URL = 'https://cyberjapandata.gsi.go.jp/xyz/experimental_rvrcl/16/{x}/{y}.geojson'; // 河川中心線（ズーム 16 だけ）
+const DEM_URL = 'https://cyberjapandata.gsi.go.jp/xyz/dem_png/14/{x}/{y}.png'; // 標高（10 m メッシュ）
+const tileXY = (lat, lon, z) => { const n = 2 ** z, r = lat * Math.PI / 180; return [(lon + 180) / 360 * n, (1 - Math.asinh(Math.tan(r)) / Math.PI) / 2 * n]; };
+const tileLon = (x, z) => x / 2 ** z * 360 - 180;
+const tileLat = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 2 ** z))) * 180 / Math.PI;
+async function poolMap(items, n, fn) {
+  const out = new Array(items.length);
+  let k = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (k < items.length) { const i = k++; out[i] = await fn(items[i], i); } }));
+  return out;
+}
+// 標高（m）。読めないとき（海や湖など）は null
+const demCache = new Map();
+async function demAt(lat, lon) {
+  const [fx, fy] = tileXY(lat, lon, 14), x = Math.floor(fx), y = Math.floor(fy), key = x + '/' + y;
+  if (!demCache.has(key)) demCache.set(key, (async () => {
+    try {
+      const r = await fetch(DEM_URL.replace('{x}', x).replace('{y}', y));
+      if (!r.ok) return null;
+      const bmp = await createImageBitmap(await r.blob()), c = document.createElement('canvas');
+      c.width = bmp.width; c.height = bmp.height;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(bmp, 0, 0);
+      return ctx.getImageData(0, 0, c.width, c.height);
+    } catch (e) { return null; }
+  })());
+  const img = await demCache.get(key);
+  if (!img) return null;
+  const px = Math.min(img.width - 1, Math.floor((fx - x) * img.width)), py = Math.min(img.height - 1, Math.floor((fy - y) * img.height)), o = (py * img.width + px) * 4;
+  const v = img.data[o] * 65536 + img.data[o + 1] * 256 + img.data[o + 2];
+  return v === 8388608 ? null : (v < 8388608 ? v : v - 16777216) * 0.01;
+}
+// 写真を、地図の川に沿った順に並べる。返すのは { order（下流から上流の順）, info } か、できないときは { error }
+async function riverOrder(geo, progress) {
+  const lat0 = geo.reduce((a, p) => a + p.lat, 0) / geo.length, lon0 = geo.reduce((a, p) => a + p.lon, 0) / geo.length;
+  const kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110574;
+  const toXY = (lat, lon) => [(lon - lon0) * kx, (lat - lat0) * ky], toLL = (x, y) => [lat0 + y / ky, lon0 + x / kx];
+  // 読み込むタイル：写真を道すじの順につないだ線のまわり 800 m
+  const xy = geo.map(p => toXY(p.lat, p.lon)), path = routeOrder(xy), tiles = new Set(), BUF = 800;
+  const addAround = (x, y) => {
+    const [a, b] = toLL(x - BUF, y + BUF), [c, d] = toLL(x + BUF, y - BUF), [x0, y0] = tileXY(a, b, 16), [x1, y1] = tileXY(c, d, 16);
+    for (let tx = Math.floor(x0); tx <= Math.floor(x1); tx++) for (let ty = Math.floor(y0); ty <= Math.floor(y1); ty++) tiles.add(tx + '/' + ty);
+  };
+  for (let k = 0; k < path.length; k++) {
+    const [ax, ay] = xy[path[k]], [bx, by] = xy[path[Math.min(k + 1, path.length - 1)]], L2 = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.ceil(L2 / 200));
+    for (let j = 0; j <= n; j++) addAround(ax + (bx - ax) * j / n, ay + (by - ay) * j / n);
+  }
+  if (tiles.size > 2500) return { error: '写真の範囲が広すぎて、地図の川を読み込めません。写真をしぼってから試してください。' };
+  let done = 0;
+  const feats = await poolMap([...tiles], 12, async t => {
+    const [x, y] = t.split('/');
+    try {
+      const r = await fetch(RIVER_URL.replace('{x}', x).replace('{y}', y));
+      return r.ok ? (await r.json()).features || [] : [];
+    } catch (e) { return []; } finally { if (++done % 20 === 0) progress(`地図の川を読み込んでいます… ${done} / ${tiles.size}`); }
+  });
+  // 川の線をつないだ網にする（近い点（1.5 m 以内）は同じ点とみなす）
+  const nodes = [], grid = new Map(), adj = [], edges = [];
+  const nodeAt = (x, y) => {
+    const gx = Math.floor(x / 3), gy = Math.floor(y / 3);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const id of grid.get((gx + i) + ',' + (gy + j)) || []) if (Math.hypot(nodes[id][0] - x, nodes[id][1] - y) < 1.5) return id;
+    const id = nodes.length;
+    nodes.push([x, y]); adj.push([]);
+    const g = gx + ',' + gy;
+    if (!grid.has(g)) grid.set(g, []);
+    grid.get(g).push(id);
+    return id;
+  };
+  for (const f of feats.flat()) {
+    const g = f.geometry, t = (f.properties && f.properties.type) || '';
+    if (!g || /地下/.test(t)) continue; // 地下の水路は使わない
+    for (const line of g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : []) {
+      let prev = null;
+      for (const [lon, lat] of line) {
+        const id = nodeAt(...toXY(lat, lon));
+        if (prev != null && prev !== id) {
+          const len = Math.hypot(nodes[id][0] - nodes[prev][0], nodes[id][1] - nodes[prev][1]), e = edges.length;
+          edges.push({ a: prev, b: id, len });
+          adj[prev].push([id, len, e]); adj[id].push([prev, len, e]);
+        }
+        prev = id;
+      }
+    }
+  }
+  if (!edges.length) return { error: '写真の近くに、地図の川（国土地理院の河川中心線）が見つかりませんでした。「道や川に沿って」を使ってください。' };
+  // 写真ごとに、いちばん近い川の線の上の点
+  const proj = xy.map(([px, py]) => {
+    let best = null;
+    edges.forEach((e, i) => {
+      const [ax, ay] = nodes[e.a], [bx, by] = nodes[e.b], dx = bx - ax, dy = by - ay;
+      const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+      const d = Math.hypot(ax + dx * t - px, ay + dy * t - py);
+      if (!best || d < best.d) best = { e: i, t, d };
+    });
+    return best;
+  });
+  // 川に沿った道のり（ダイクストラ）
+  const dijkstra = src => {
+    const dist = new Float64Array(nodes.length).fill(Infinity), prev = new Int32Array(nodes.length).fill(-1), heap = [];
+    const push = (d, v) => { heap.push([d, v]); let i = heap.length - 1; while (i > 0) { const j = (i - 1) >> 1; if (heap[j][0] <= heap[i][0]) break; [heap[i], heap[j]] = [heap[j], heap[i]]; i = j; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[i], heap[m]] = [heap[m], heap[i]]; i = m; } } return top; };
+    const e0 = edges[src.e];
+    dist[e0.a] = src.t * e0.len; dist[e0.b] = (1 - src.t) * e0.len;
+    push(dist[e0.a], e0.a); push(dist[e0.b], e0.b);
+    while (heap.length) {
+      const [d, v] = pop();
+      if (d > dist[v]) continue;
+      for (const [w, len] of adj[v]) if (d + len < dist[w]) { dist[w] = d + len; prev[w] = v; push(dist[w], w); }
+    }
+    const at = q => { const e = edges[q.e]; let d = Math.min(dist[e.a] + q.t * e.len, dist[e.b] + (1 - q.t) * e.len); if (q.e === src.e) d = Math.min(d, Math.abs(q.t - src.t) * e.len); return d; };
+    return { dist, prev, at };
+  };
+  // 川の端の写真（どこかの写真からいちばん遠い写真）から、川に沿った道のりを測る
+  const first = dijkstra(proj[0]).at;
+  let end = 0;
+  proj.forEach((q, i) => { const d = first(q); if (isFinite(d) && d > first(proj[end])) end = i; });
+  const D = dijkstra(proj[end]), chain = proj.map(q => D.at(q));
+  // 川がつながっていない写真は、いちばん近い（つながっている）写真のすぐあとにする
+  const far = [];
+  chain.forEach((c, i) => {
+    if (isFinite(c)) return;
+    let nb = -1;
+    chain.forEach((c2, j) => { if (isFinite(c2) && (nb < 0 || Math.hypot(xy[j][0] - xy[i][0], xy[j][1] - xy[i][1]) < Math.hypot(xy[nb][0] - xy[i][0], xy[nb][1] - xy[i][1]))) nb = j; });
+    chain[i] = (nb < 0 ? 0 : chain[nb]) + 0.001;
+    far.push(geo[i].no);
+  });
+  proj.forEach((q, i) => { if (q.d > 200 && !far.includes(geo[i].no)) far.push(geo[i].no); });
+  let other = 0;
+  chain.forEach((c, i) => { if (c > chain[other]) other = i; });
+  // 川の線（道のりが 0 の写真から、いちばん遠い写真まで）。標高を 30 m ごとに読む
+  const line = [];
+  { const e = edges[proj[other].e], q = proj[other];
+    let v = D.dist[e.a] + q.t * e.len <= D.dist[e.b] + (1 - q.t) * e.len ? e.a : e.b;
+    line.push([nodes[e.a][0] + (nodes[e.b][0] - nodes[e.a][0]) * q.t, nodes[e.a][1] + (nodes[e.b][1] - nodes[e.a][1]) * q.t]);
+    for (let g = 0; v >= 0 && g < 200000; g++) { line.push(nodes[v]); v = D.prev[v]; }
+    line.reverse(); }
+  const samples = [];
+  for (let k = 0, s0 = 0; k < line.length - 1; k++) {
+    const [ax, ay] = line[k], [bx, by] = line[k + 1], len = Math.hypot(bx - ax, by - ay);
+    for (let s = Math.ceil(s0 / 30) * 30; s <= s0 + len; s += 30) { const t = len ? (s - s0) / len : 0; samples.push([s, ax + (bx - ax) * t, ay + (by - ay) * t]); }
+    s0 += len;
+  }
+  const step = Math.max(1, Math.ceil(samples.length / 400));
+  progress('川の高さを調べています…');
+  const hs = (await poolMap(samples.filter((_, i) => i % step === 0), 8, async ([s, x, y]) => [s, await demAt(...toLL(x, y))])).filter(v => v[1] != null);
+  // 道のりと高さの傾き。上り（道のりが増えると高くなる）なら、道のり 0 の側が下流
+  let rise = 0;
+  if (hs.length >= 3) {
+    const n = hs.length, ms = hs.reduce((a, v) => a + v[0], 0) / n, mh = hs.reduce((a, v) => a + v[1], 0) / n;
+    const b = hs.reduce((a, v) => a + (v[0] - ms) * (v[1] - mh), 0) / (hs.reduce((a, v) => a + (v[0] - ms) ** 2, 0) || 1);
+    rise = b * (chain[other] || 0);
+  }
+  const sure = Math.abs(rise) >= 1;
+  const order = geo.map((p, i) => i).sort((i, j) => chain[i] - chain[j] || geo[i].no - geo[j].no);
+  if (rise < 0) order.reverse();
+  const hFirst = hs.length ? hs[rise < 0 ? hs.length - 1 : 0][1] : null, hLast = hs.length ? hs[rise < 0 ? 0 : hs.length - 1][1] : null;
+  return { order: order.map(i => geo[i]), info: { sure, far, hDown: hFirst, hUp: hLast, line: line.map(([x, y]) => toLL(x, y)), downIsStart: rise >= 0 } };
+}
+// 見つけた川の線を、しばらく地図に出す（下流と上流の札つき）
+let riverHint = null, riverHintTimer = null;
+function showRiverHint(info, mode) {
+  if (!map) return;
+  if (riverHint) map.removeLayer(riverHint);
+  clearTimeout(riverHintTimer);
+  const ll = info.downIsStart ? info.line : [...info.line].reverse(); // 下流から上流へ
+  riverHint = L.layerGroup([
+    L.polyline(ll, { color: '#00a0e0', weight: 8, opacity: 0.45, interactive: false }),
+    L.marker(ll[0], { interactive: false, icon: L.divIcon({ className: 'overall-tag', html: '<span style="background:#0077b6">下流</span>', iconSize: [0, 0] }) }),
+    L.marker(ll[ll.length - 1], { interactive: false, icon: L.divIcon({ className: 'overall-tag', html: '<span style="background:#0077b6">上流</span>', iconSize: [0, 0] }) }),
+  ]).addTo(map);
+  riverHintTimer = setTimeout(() => { if (riverHint) { map.removeLayer(riverHint); riverHint = null; } }, 15000);
+}
+async function orderByPosition(mode, progress = () => {}) {
   const used = byNumber(), geo = used.filter(p => p.lat != null), nogeo = used.filter(p => p.lat == null);
-  if (geo.length < 2) return '位置の記録がある写真が 2 枚以上ないので、並べ替えられません。';
+  if (geo.length < 2) return { error: '位置の記録がある写真が 2 枚以上ないので、並べ替えられません。' };
   const lat0 = geo.reduce((a, p) => a + p.lat, 0) / geo.length;
   const kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110574;
   const pts = geo.map(p => [p.lon * kx, p.lat * ky]); // x は東へ、y は北へ
-  let order;
-  if (mode === 'route-n' || mode === 'route-s') {
+  let order, info = null;
+  if (mode === 'river-up' || mode === 'river-down') {
+    const r = await riverOrder(geo, progress);
+    if (r.error) return r;
+    order = mode === 'river-up' ? r.order : r.order.reverse();
+    info = r.info;
+  } else if (mode === 'route-n' || mode === 'route-s') {
     order = routeOrder(pts).map(i => geo[i]);
     // 始まりを決める：南北に長ければ北（南）の端、東西に長ければ西（東）の端から
     const a = order[0], b = order[order.length - 1];
@@ -6334,17 +6514,27 @@ function orderByPosition(mode) {
   renderMapAll();
   renderLedger();
   scheduleSave();
-  return null;
+  return { info };
 }
-document.addEventListener('click', e => {
+document.addEventListener('click', async e => {
   if (!e.target.classList.contains('pos-order-go')) return;
-  const sel = e.target.parentNode.querySelector('.pos-order-mode'), msgId = e.target.closest('#tab-ledger') ? 'docxMsg' : 'mapMsg';
-  const err = orderByPosition(sel.value);
-  if (err) return showMsg(msgId, err, 'warn');
-  const nogeo = byNumber().filter(p => p.lat == null).length;
-  showMsg(msgId, `写真の場所の順（${sel.selectedOptions[0].textContent}）に、番号を 1 から振り直しました。` +
+  const btn = e.target, sel = btn.parentNode.querySelector('.pos-order-mode'), msgId = btn.closest('#tab-ledger') ? 'docxMsg' : 'mapMsg';
+  if (btn.disabled) return;
+  btn.disabled = true;
+  let r;
+  try { r = await orderByPosition(sel.value, t => showMsg(msgId, t)); }
+  catch (err) { r = { error: '並べ替えられませんでした：' + (err && err.message || err) }; }
+  finally { btn.disabled = false; }
+  if (r.error) return showMsg(msgId, r.error, 'warn');
+  const nogeo = byNumber().filter(p => p.lat == null).length, i = r.info;
+  if (i) showRiverHint(i, sel.value);
+  const h = v => v == null ? '?' : `${Math.round(v * 10) / 10} m`;
+  const riverText = !i ? '' : (i.sure ? `地図の川（国土地理院の河川中心線）に沿って並べ、川の高さで下流を決めました（下流側 約 ${h(i.hDown)}、上流側 約 ${h(i.hUp)}）。地図に、見つけた川を水色の線で 15 秒ほど出します。`
+      : `地図の川（国土地理院の河川中心線）に沿って並べました。ただ、川の高さの差がほとんどなく、どちらが下流かはっきりしません（下流側と考えた所 約 ${h(i.hDown)}、上流側 約 ${h(i.hUp)}）。地図の水色の線の「下流」「上流」の札を見て、逆のときは、もう一方を選び直してください。`)
+    + (i.far.length ? `No.${i.far.join('、No.')} は地図の川から離れているので、順番がずれているかもしれません。` : '');
+  showMsg(msgId, `写真の場所の順（${sel.selectedOptions[0].textContent}）に、番号を 1 から振り直しました。` + riverText +
     (nogeo ? `位置の記録がない写真 ${nogeo} 枚は、最後の番号にしました。` : '') +
-    'ファイル名は変えていません（合わせるときは「番号を詰める」）。Ctrl+Z で元に戻せます。', 'ok');
+    'ファイル名は変えていません（合わせるときは「番号を詰める」）。Ctrl+Z で元に戻せます。', i && (!i.sure || i.far.length) ? 'warn' : 'ok');
 });
 
 /* ===== 写真を大きく見る（地図の矢印・番号、一覧の小さな写真をクリックしたとき）===== */
