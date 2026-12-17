@@ -6792,16 +6792,26 @@ function anchorXml({ x, y, cx, cy, id, name, z, wrap, graphic }) {
     `<wp:extent cx="${Math.round(cx)}" cy="${Math.round(cy)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${wrap}` +
     `<wp:docPr id="${id}" name="${xml(name)}"/><wp:cNvGraphicFramePr/>${graphic}</wp:anchor>`;
 }
-const shapeRun = anchor => `<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>${anchor}</w:drawing></mc:Choice><mc:Fallback><w:pict/></mc:Fallback></mc:AlternateContent></w:r>`;
-const WPS = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
 // 様式と同じ「直線矢印コネクタ」。線は枠の左上から右下へ引かれ、終わり（矢じり）の向きは左右・上下の反転で表す。
 // 回転（rot）を使うと、Word では見えている線ではなく回す前の位置でしかつかめず、動かせなくなるため使わない
-function arrowGraphic(cx, cy, flipH, flipV, lineW, color = arrowColor(), head = true) {
-  return `<a:graphic><a:graphicData uri="${WPS}"><wps:wsp><wps:cNvCnPr/><wps:spPr>` +
-    `<a:xfrm${flipH ? ' flipH="1"' : ''}${flipV ? ' flipV="1"' : ''}><a:off x="0" y="0"/><a:ext cx="${Math.round(cx)}" cy="${Math.round(cy)}"/></a:xfrm>` +
+// グループの中に入れる部品（o はグループの左上からの位置）
+function picChild(rId, o, cx, cy, id, name) {
+  return `<pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${xml(name)}"/><pic:cNvPicPr/></pic:nvPicPr>` +
+    `<pic:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+    `<pic:spPr><a:xfrm><a:off x="${o.x}" y="${o.y}"/><a:ext cx="${Math.round(cx)}" cy="${Math.round(cy)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>`;
+}
+function lineChild(o, cx, cy, flipH, flipV, lineW, color, head, id, name) {
+  return `<wps:wsp><wps:cNvPr id="${id}" name="${xml(name)}"/><wps:cNvCnPr/><wps:spPr>` +
+    `<a:xfrm${flipH ? ' flipH="1"' : ''}${flipV ? ' flipV="1"' : ''}><a:off x="${o.x}" y="${o.y}"/><a:ext cx="${Math.round(cx)}" cy="${Math.round(cy)}"/></a:xfrm>` +
     `<a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom>` +
     `<a:ln w="${Math.round(lineW)}"><a:solidFill><a:srgbClr val="${color.slice(1).toUpperCase()}"/></a:solidFill>${head ? '<a:tailEnd type="triangle" w="med" len="med"/>' : ''}</a:ln>` +
-    `</wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>`;
+    `</wps:spPr><wps:bodyPr/></wps:wsp>`;
+}
+function dotChild(o, d, lineW, color, id, name) {
+  return `<wps:wsp><wps:cNvPr id="${id}" name="${xml(name)}"/><wps:cNvSpPr/><wps:spPr>` +
+    `<a:xfrm><a:off x="${o.x}" y="${o.y}"/><a:ext cx="${Math.round(d)}" cy="${Math.round(d)}"/></a:xfrm><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>` +
+    `<a:solidFill><a:srgbClr val="${color.slice(1).toUpperCase()}"/></a:solidFill><a:ln w="${Math.round(lineW)}"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln>` +
+    `</wps:spPr><wps:bodyPr/></wps:wsp>`;
 }
 const circled = n => n >= 1 && n <= 20 ? String.fromCharCode(0x2460 + n - 1) : n >= 21 && n <= 35 ? String.fromCharCode(0x3251 + n - 21) : n >= 36 && n <= 50 ? String.fromCharCode(0x32B1 + n - 36) : `(${n})`;
 const para = (text, opts = '') => `<w:p><w:pPr>${opts}</w:pPr>${text ? `<w:r><w:t xml:space="preserve">${xml(text)}</w:t></w:r>` : ''}</w:p>`;
@@ -6829,38 +6839,47 @@ async function buildDocx(pages, entries, layout = { rows: 3, cols: 1, plan: PAPE
   if (!marks.length) {
     body += `<w:p><w:pPr>${brk}<w:jc w:val="center"/></w:pPr><w:r>${drawingXml(mapId, mw * TW, mh * TW, mapDoc, pg.caption)}</w:r></w:p>`;
   } else {
-    // 地図を余白の上端・左右中央に固定し、その上に矢印と番号を Word の図形として重ねる
+    // 地図と矢印・番号を 1 つのグループにして、余白の上端・左右中央に置く（Word で地図を動かしても、矢印と番号がずれずに付いてくる。
+    // 矢印や番号は、グループの中でクリックすると 1 つずつ動かせる）。位置は余白の左上からの EMU
     const X0 = (PP.w - MAP_MAR[1] - MAP_MAR[3] - mw) / 2;
     const pt = (u, v) => ({ x: (X0 + u * mw) * TW, y: v * mw * TW });
-    let runs = `<w:r><w:drawing>${anchorXml({ x: X0 * TW, y: 0, cx: mw * TW, cy: mh * TW, id: mapDoc, name: pg.caption, z: 100,
-      wrap: '<wp:wrapTopAndBottom/>', graphic: picGraphic(mapId, mw * TW, mh * TW, mapDoc, pg.caption) })}</w:drawing></w:r>`;
-    const id0 = 10000 + pi * 1000;
+    const kids = []; // { x, y, cx, cy, xml: (off) => 子の XML }
+    const id0 = 1000000 + pi * 100000;
+    kids.push({ x: X0 * TW, y: 0, cx: mw * TW, cy: mh * TW, xml: o => picChild(mapId, o, mw * TW, mh * TW, id0 + 99999, pg.caption) });
+    const tops = [];
     marks.forEach((m, i) => {
       // 引き出し線：矢じりのない直線（矢印と番号の下）
       if (m.leader) {
         const p1 = pt(m.leader.x1, m.leader.y1), p2 = pt(m.leader.x2, m.leader.y2);
-        const bx = Math.round(Math.min(p1.x, p2.x)), by = Math.round(Math.min(p1.y, p2.y));
-        const bw = Math.round(Math.abs(p2.x - p1.x)), bh = Math.round(Math.abs(p2.y - p1.y));
-        runs += shapeRun(anchorXml({ x: bx, y: by, cx: bw, cy: bh, id: 5000000 + pi * 10000 + i, name: `引き出し線 No.${m.no}`, z: 101,
-          wrap: '<wp:wrapNone/>', graphic: arrowGraphic(bw, bh, p2.x < p1.x, p2.y < p1.y, m.leader.w * mw * TW, labelColor(), false) }));
+        const bx = Math.min(p1.x, p2.x), by = Math.min(p1.y, p2.y), bw = Math.abs(p2.x - p1.x), bh = Math.abs(p2.y - p1.y);
+        kids.push({ x: bx, y: by, cx: bw, cy: bh, xml: o => lineChild(o, bw, bh, p2.x < p1.x, p2.y < p1.y, m.leader.w * mw * TW, labelColor(), false, id0 + i * 4, `引き出し線 No.${m.no}`) });
       }
       // 矢印：根元から撮影方向へ 39 単位（画面の矢印と同じ長さ）。枠は根元と先を対角にした四角
       // （根元を短くしたときは、撮影位置から gap だけ先から始める）
       const u = m.as * mw * TW, len = Math.max(4, 39 * (m.alen || 1) - (m.gap || 0)) * u, t = m.dir * Math.PI / 180, a0 = pt(m.ax, m.ay);
       const a = { x: a0.x + Math.sin(t) * (m.gap || 0) * u, y: a0.y - Math.cos(t) * (m.gap || 0) * u };
       const tip = { x: a.x + Math.sin(t) * len, y: a.y - Math.cos(t) * len };
-      const bx = Math.round(Math.min(a.x, tip.x)), by = Math.round(Math.min(a.y, tip.y));
-      const bw = Math.round(Math.abs(tip.x - a.x)), bh = Math.round(Math.abs(tip.y - a.y));
-      runs += shapeRun(anchorXml({ x: bx, y: by, cx: bw, cy: bh, id: id0 + i * 2, name: `矢印 No.${m.no}`, z: 200 + i * 2,
-        wrap: '<wp:wrapNone/>', graphic: arrowGraphic(bw, bh, tip.x < a.x, tip.y < a.y, 4 * m.as * mw * TW) }));
-      // 番号：画面と同じ丸と数字の画像（文字枠がないので四角が出ず、どこを押してもつかめる）
-      const size = Math.round(30 * m.ls * mw * TW), l = pt(m.lx, m.ly);
+      const bx = Math.min(a.x, tip.x), by = Math.min(a.y, tip.y), bw = Math.abs(tip.x - a.x), bh = Math.abs(tip.y - a.y);
+      kids.push({ x: bx, y: by, cx: bw, cy: bh, xml: o => lineChild(o, bw, bh, tip.x < a.x, tip.y < a.y, 4 * m.as * mw * TW, arrowColor(), true, id0 + i * 4 + 1, `矢印 No.${m.no}`) });
+      // 矢印の根元の点（画面と同じ。どの矢印の番号かわかるように）
+      const r = 3.5 * u;
+      kids.push({ x: a.x - r, y: a.y - r, cx: 2 * r, cy: 2 * r, xml: o => dotChild(o, 2 * r, 1.5 * u, arrowColor(), id0 + i * 4 + 2, `根元 No.${m.no}`) });
+      // 番号：画面と同じ丸と数字の画像（いちばん上に重ねる）
+      const size = 30 * m.ls * mw * TW, l = pt(m.lx, m.ly);
       const lid = `rIdL${pi}_${i}`;
       zip.file(`word/media/label${pi + 1}_${i + 1}.png`, m.labelPng);
       rels.push(`<Relationship Id="${lid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/label${pi + 1}_${i + 1}.png"/>`);
-      runs += `<w:r><w:drawing>${anchorXml({ x: l.x - size / 2, y: l.y - size / 2, cx: size, cy: size, id: id0 + 1 + i * 2, name: `番号 No.${m.no}`, z: 201 + i * 2,
-        wrap: '<wp:wrapNone/>', graphic: picGraphic(lid, size, size, id0 + 1 + i * 2, `番号 No.${m.no}`) })}</w:drawing></w:r>`;
+      tops.push({ x: l.x - size / 2, y: l.y - size / 2, cx: size, cy: size, xml: o => picChild(lid, o, size, size, id0 + i * 4 + 3, `番号 No.${m.no}`) });
     });
+    kids.push(...tops);
+    const gx = Math.min(...kids.map(k => k.x)), gy = Math.min(...kids.map(k => k.y));
+    const gw = Math.max(...kids.map(k => k.x + k.cx)) - gx, gh = Math.max(...kids.map(k => k.y + k.cy)) - gy;
+    const R = Math.round, inner = kids.map(k => k.xml({ x: R(k.x - gx), y: R(k.y - gy) })).join('');
+    const group = `<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><wpg:wgp><wpg:cNvGrpSpPr/><wpg:grpSpPr>` +
+      `<a:xfrm><a:off x="0" y="0"/><a:ext cx="${R(gw)}" cy="${R(gh)}"/><a:chOff x="0" y="0"/><a:chExt cx="${R(gw)}" cy="${R(gh)}"/></a:xfrm></wpg:grpSpPr>${inner}</wpg:wgp></a:graphicData></a:graphic>`;
+    // グループが使えない古い Word では、地図だけを出す
+    const runs = `<w:r><mc:AlternateContent><mc:Choice Requires="wpg"><w:drawing>${anchorXml({ x: gx, y: gy, cx: gw, cy: gh, id: mapDoc, name: pg.caption, z: 100,
+      wrap: '<wp:wrapTopAndBottom/>', graphic: group })}</w:drawing></mc:Choice><mc:Fallback>${drawingXml(mapId, mw * TW, mh * TW, mapDoc, pg.caption)}</mc:Fallback></mc:AlternateContent></w:r>`;
     // 図を置く段落は、行の高さをごく小さくする（文字が大きいときに、図の下の題名が次のページに押し出されないように）
     body += `<w:p><w:pPr>${brk}<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr>${runs}</w:p>`;
   }
@@ -6946,7 +6965,7 @@ async function buildDocx(pages, entries, layout = { rows: 3, cols: 1, plan: PAPE
     '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"' +
     ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"' +
     ` xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"` +
-    ` xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body>${body}</w:body></w:document>`);
+    ` xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><w:body>${body}</w:body></w:document>`);
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
 
