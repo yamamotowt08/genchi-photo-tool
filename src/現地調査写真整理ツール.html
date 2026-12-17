@@ -574,6 +574,7 @@
         <span class="docx-layout">
           <label class="inline" title="1 ページ目に、写真位置図（平面図）を入れるか。紙の大きさと向きも選べます">平面図 <select id="docxMap"><option value="on">あり</option><option value="off">なし</option></select><select id="docxMapPaper" class="map-paper"><option value="A3L">A3 横</option><option value="A3P">A3 縦</option><option value="A4L">A4 横</option><option value="A4P">A4 縦</option></select></label>
           <label class="inline" title="分割図を描いていないとき、全体図だけでは矢印と番号が詰まって見にくい（または全体図の外に写真がある）ときだけ、分割図を自動で作って全体図のあとに入れます。見やすいときは全体図だけ入れます。分割図を描いてあるときは、描いた分割図を入れます">分割図 <select id="docxAutoSheet"><option value="auto">必要なときだけ自動で作る</option><option value="off">描いたものだけ</option></select></label>
+          <label class="inline" title="写真が多くて、全体図 1 枚に入りきらないときだけ、全体図を同じ縮尺で何枚かに分けます（全体図の縮尺を決めてあるときはその縮尺で、「自由」のときは 1:10,000 で）。「1 枚にする」と、縮尺を粗くして 1 枚に入れます">全体図 <select id="docxOverallSplit"><option value="auto">入りきらないときは分ける</option><option value="off">1 枚にする</option></select></label>
           <label class="inline" title="写真台帳の紙の大きさと向き">台帳 <select id="docxPaper"><option value="A3L">A3 横</option><option value="A3P">A3 縦</option><option value="A4L">A4 横</option><option value="A4P" selected>A4 縦</option></select></label>
           <label class="inline" title="写真台帳の 1 ページに、写真を縦に何段並べるか">行 <select id="docxRows" title="1 ページの行の数（縦に並べる数）"><option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option><option value="5">5</option></select></label>
           <label class="inline" title="写真台帳の 1 ページに、写真を横に何列並べるか">列 <select id="docxCols" title="1 ページの列の数（横に並べる数）"><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label>
@@ -2176,7 +2177,7 @@ function mapState() {
   // 分割図を表示中でも、保存するのは全体図の表示範囲
   const ov = docxKeep ? docxKeep : sheetIdx && overallView ? overallView : { center: map.getCenter(), zoom: map.getZoom() };
   const c = L.latLng(ov.center);
-  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bridgeOffsets, bridgeHidden, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), autoAvoid: autoOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
+  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bridgeOffsets, bridgeHidden, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), autoAvoid: autoOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, docxOverallSplit: $('docxOverallSplit').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
 }
 function applyMapState() {
   if (!map) return;
@@ -3115,12 +3116,13 @@ function setDocxLayout(m) {
   $('docxCols').value = String(m.docxCols >= 1 && m.docxCols <= 5 ? m.docxCols : 1);
   $('docxSplit').value = [10, 20, 30, 50, 100].includes(m.docxSplit) ? String(m.docxSplit) : '0';
   $('docxAutoSheet').value = m.docxAutoSheet === 'off' ? 'off' : 'auto';
+  $('docxOverallSplit').value = m.docxOverallSplit === 'off' ? 'off' : 'auto';
   $('docxMapPaper').value = PAPERS[m.mapPaper] ? m.mapPaper : 'A3L';
   $('docxPaper').value = PAPERS[m.ledgerPaper] ? m.ledgerPaper : 'A4P';
   if ($('docxMapPaper').value !== $('mapPaper').value || PAPER_W_M !== planPaper().mapW / 1440 * 0.0254) applyPlanPaper();
   if (typeof updateLedgerCount === 'function') updateLedgerCount();
 }
-['docxMap', 'docxRows', 'docxCols', 'docxPaper', 'docxSplit', 'docxAutoSheet'].forEach(id => $(id).addEventListener('change', () => { updateLedgerCount(); scheduleSave(); }));
+['docxMap', 'docxRows', 'docxCols', 'docxPaper', 'docxSplit', 'docxAutoSheet', 'docxOverallSplit'].forEach(id => $(id).addEventListener('change', () => { updateLedgerCount(); scheduleSave(); }));
 document.querySelectorAll('.map-paper').forEach(el => el.addEventListener('change', () => {
   $('docxMapPaper').value = el.value;
   applyPlanPaper();
@@ -6676,7 +6678,7 @@ async function labelPng(no) {
   return canvasBlob(c, 'image/png');
 }
 // 今表示している図の位置図を 1 枚作る
-async function renderFigurePage(asShapes, caption) {
+async function renderFigurePage(asShapes, caption, key) {
   // 全体図には、分割図の範囲を黒い枠と番号で入れる
   // 分割図は、描いた範囲だけを切り出す（縮尺はそのままなので、Word では紙の横幅より小さく入る）
   const size = map.getSize(), crop = sheetCropBox(), box = crop || { x: 0, y: 0, w: size.x, h: size.y };
@@ -6693,7 +6695,7 @@ async function renderFigurePage(asShapes, caption) {
       leader: g && { x1: X(pt.x + g.x1), y1: Y(pt.y + g.y1), x2: X(pt.x + g.x2), y2: Y(pt.y + g.y2), w: leaderW().line / W } });
   }
   // 見る窓で番号をつかむための位置（画像の px）。写真の番号の丸と、全体図の分割図の番号の札
-  const k = mc.hits ? mc.hits.k : 1, hits = { k, box, labels: [], tags: [], fig: sheetIdx };
+  const k = mc.hits ? mc.hits.k : 1, hits = { k, box, labels: [], tags: [], fig: key };
   if (!asShapes && marksOn) for (const p of byNumber().filter(q => q.lat != null)) {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p);
     if (pt.x < box.x || pt.y < box.y || pt.x > box.x + box.w || pt.y > box.y + box.h) continue;
@@ -6750,13 +6752,60 @@ function fitOverallForDocx(withFrames) {
   map.panBy([0, (MB - M) / 2], { animate: false }); // まん中を、上下のあきの真ん中に
   applyFigureScale();
 }
+// 全体図に写真と分割図の範囲を全部入れるのに要る縮尺（分母。紙のふちを少しあけて）
+function overallNeed() {
+  const pts = byNumber().filter(p => p.lat != null).map(p => [p.lat, p.lon]);
+  sheets.forEach((sh, i) => { const b = sheetPrintBounds(i); pts.push([b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()]); });
+  if (!pts.length) return 0;
+  const size = map.getSize(), M = Math.min(60, size.x * 0.06, size.y * 0.06), MB = M + Math.min(50, size.y * 0.08);
+  const b = L.latLngBounds(pts), c = b.getCenter();
+  const wm = map.distance([c.lat, b.getWest()], [c.lat, b.getEast()]), hm = map.distance([b.getSouth(), c.lng], [b.getNorth(), c.lng]);
+  return Math.max(wm / (PAPER_W_M * (size.x - 2 * M) / size.x), hm / (PAPER_H_M * (size.y - M - MB) / size.y));
+}
+// 写真が多くて全体図 1 枚に入りきらないとき、縮尺 S の全体図を何枚に分けて、どこを中心にするか。
+// 写真と分割図を、紙の 8 割ほどの格子に分け、格子ごとに中の写真と分割図がまん中に来るように置く（北から南、西から東の順）
+const OVERALL_SPLIT_SCALE = 10000;
+function overallPageCenters(S) {
+  const pts = byNumber().filter(p => p.lat != null);
+  if (!pts.length) return [];
+  const lat0 = pts.reduce((a, p) => a + p.lat, 0) / pts.length, lon0 = pts.reduce((a, p) => a + p.lon, 0) / pts.length;
+  const kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110574;
+  const W = PAPER_W_M * S, H = PAPER_H_M * S, sx = W * 0.84, sy = H * 0.72;
+  // 分割図の中にある写真は、その分割図といっしょに入るので数えない（同じ分割図のページが 2 枚にならないように）
+  const boxes = sheets.map((sh, i) => sheetPrintBounds(i));
+  const objs = pts.filter(p => !boxes.some(b => b.contains([p.lat, p.lon]))).map(p => { const x = (p.lon - lon0) * kx, y = (p.lat - lat0) * ky; return { cx: x, cy: y, x0: x, x1: x, y0: y, y1: y }; });
+  boxes.forEach(b => {
+    const x0 = (b.getWest() - lon0) * kx, x1 = (b.getEast() - lon0) * kx, y0 = (b.getSouth() - lat0) * ky, y1 = (b.getNorth() - lat0) * ky;
+    objs.push({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, x0, x1, y0, y1 });
+  });
+  const xs = objs.map(o => o.cx), ys = objs.map(o => o.cy);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const nx = Math.max(1, Math.ceil((maxX - minX) / sx - 1e-9)), ny = Math.max(1, Math.ceil((maxY - minY) / sy - 1e-9));
+  const gx0 = (minX + maxX) / 2 - nx * sx / 2, gyTop = (minY + maxY) / 2 + ny * sy / 2;
+  const cells = new Map();
+  for (const o of objs) {
+    const cell = Math.min(ny - 1, Math.floor((gyTop - o.cy) / sy)) * nx + Math.min(nx - 1, Math.floor((o.cx - gx0) / sx));
+    if (!cells.has(cell)) cells.set(cell, []);
+    cells.get(cell).push(o);
+  }
+  const pages = [...cells.keys()].sort((a, b) => a - b).map(cell => {
+    const os = cells.get(cell);
+    const cx = (Math.min(...os.map(o => o.x0)) + Math.max(...os.map(o => o.x1))) / 2;
+    const cy = (Math.min(...os.map(o => o.y0)) + Math.max(...os.map(o => o.y1))) / 2 - H * 0.04;
+    return { os, cx, cy };
+  });
+  // ほかのページに全部入っているページは出さない
+  const inside = (o, g) => o.x0 >= g.cx - W * 0.46 && o.x1 <= g.cx + W * 0.46 && o.y0 >= g.cy - H * 0.4 && o.y1 <= g.cy + H * 0.48;
+  const keep = pages.filter((g, j) => !g.os.every(o => pages.some((h, k) => k !== j && !h.drop && inside(o, h))) || !(g.drop = true));
+  return keep.map(g => [lat0 + g.cy / ky, lon0 + g.cx / kx]);
+}
 // 平面図のページ（全体図と分割図）を作る
 let mapNote = ''; // 自動で分割図を作ったかどうかのお知らせ
 async function makeMapPages(progress, opts = {}) {
   // 見るだけのとき（opts.preview）は、矢印と番号も図に描き込む
   const asShapes = !opts.preview && $('docxMarks').value === 'shape';
   const startIdx = sheetIdx, pages = [];
-  let auto = null, fitInfo = null;
+  let auto = null, fitInfo = null, parts = null;
   rendering = true;
   try {
     // 全体図は、写真が全部入るようにする（画面の表示はあとで元に戻す）
@@ -6776,21 +6825,34 @@ async function makeMapPages(progress, opts = {}) {
         computeSheets();
       }
     }
+    // 写真が多くて全体図 1 枚に入りきらないときだけ、全体図を同じ縮尺で何枚かに分ける
+    if (docxWithMap() && map && docxKeep && $('docxOverallSplit').value === 'auto') {
+      showFigure(0);
+      const S0 = docxKeep.scaleAll === 'free' ? 0 : +docxKeep.scaleAll, limit = S0 || OVERALL_SPLIT_SCALE;
+      if (overallNeed() > limit * 1.001) {
+        const centers = overallPageCenters(limit);
+        if (centers.length > 1) parts = { S: limit, centers };
+      }
+    }
+    if (parts) $('scaleAll').value = String(parts.S);
     // 全体図に、分割図の範囲も全部入るようにする
-    if (docxWithMap() && map && sheets.length) { showFigure(0); fitOverallForDocx(true); }
+    else if (docxWithMap() && map && sheets.length) { showFigure(0); fitOverallForDocx(true); }
     if (docxKeep) {
       const c = map.getCenter();
-      fitInfo = { was: docxKeep.scaleAll, scale: $('scaleAll').value, frames: sheets.length,
+      fitInfo = { was: docxKeep.scaleAll, scale: $('scaleAll').value, frames: sheets.length, parts: parts ? parts.centers.length : 0,
         moved: Math.abs(c.lat - docxKeep.center.lat) > 1e-7 || Math.abs(c.lng - docxKeep.center.lng) > 1e-7 || Math.abs(map.getZoom() - docxKeep.zoom) > 1e-6 };
     }
     // 全体図と分割図を 1 枚ずつ表示しながら作り、最後に元の表示に戻す
-    const figs = [{ idx: 0, caption: sheets.length ? '図　写真位置図（全体図）' : '図　写真位置図' },
-      ...sheets.map((sh, i) => ({ idx: i + 1, caption: `図　写真位置図（${sheetTitle(i)}）` }))];
+    const figs = [...(parts
+      ? parts.centers.map((c, j) => ({ key: 'o' + (j + 1), idx: 0, view: c, name: `全体図 ${j + 1}/${parts.centers.length}`, caption: `図　写真位置図（全体図 ${j + 1}/${parts.centers.length}）` }))
+      : [{ key: 'o', idx: 0, name: '全体図', caption: sheets.length ? '図　写真位置図（全体図）' : '図　写真位置図' }]),
+      ...sheets.map((sh, i) => ({ key: 's' + (i + 1), idx: i + 1, name: `分割図 ${sheetTitle(i)}`, caption: `図　写真位置図（${sheetTitle(i)}）` }))];
     for (const f of docxWithMap() ? figs : []) {
-      if (opts.only != null && f.idx !== opts.only) continue; // 見る窓で 1 枚だけ作り直すとき
-      progress(sheets.length ? `写真位置図を作っています… ${f.idx ? `分割図 ${sheetTitle(f.idx - 1)}` : '全体図'}` : '写真位置図を作っています…');
+      if (opts.only != null && f.key !== opts.only) continue; // 見る窓で 1 枚だけ作り直すとき
+      progress(figs.length > 1 ? `写真位置図を作っています… ${f.name}` : '写真位置図を作っています…');
       showFigure(f.idx);
-      pages.push(await renderFigurePage(asShapes, f.caption));
+      if (f.view) map.setView(f.view, zoomForScale(parts.S, f.view[0]), { animate: false }); // 分けた全体図の 1 枚
+      pages.push(await renderFigurePage(asShapes, f.caption, f.key));
     }
   } finally {
     if (autoKeep) {
@@ -6814,7 +6876,9 @@ async function makeMapPages(progress, opts = {}) {
   }
   // 保存したときのお知らせに添える
   const what = fitInfo && fitInfo.frames ? '写真と分割図の範囲' : '写真';
-  const overallNote = !docxWithMap() || !fitInfo ? '' : fitInfo.scale !== fitInfo.was
+  const overallNote = !docxWithMap() || !fitInfo ? '' : fitInfo.parts
+    ? `\n写真が多くて全体図 1 枚には入りきらないので、全体図を縮尺 ${fmtScale(+fitInfo.scale)} で ${fitInfo.parts} 枚に分けました。`
+    : fitInfo.scale !== fitInfo.was
     ? `\nWord の全体図は、${what}が全部入る縮尺 ${fmtScale(+fitInfo.scale)} にしました${fitInfo.was === 'free' ? '' : `（画面の全体図は ${fmtScale(+fitInfo.was)} のまま）`}。`
     : fitInfo.moved ? `\nWord の全体図に${what}が全部入るように、表示を合わせました。` : '';
   mapNote = overallNote + (!docxWithMap() || sheetList.length || $('docxAutoSheet').value !== 'auto' ? ''
