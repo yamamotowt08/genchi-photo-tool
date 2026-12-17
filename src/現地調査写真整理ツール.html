@@ -133,6 +133,8 @@
   .sheet-corner.nesw { cursor: nesw-resize; }
   .sheet-corner span { display: block; width: 100%; height: 100%; }
   .sheet-del { background: none; border: none; }
+  .overall-tag { background: none; border: none; }
+  .overall-tag span { position: absolute; left: 2px; bottom: 2px; white-space: nowrap; font-weight: 700; font-size: 12px; color: #fff; background: #d06000; padding: 1px 6px; border-radius: 3px; pointer-events: none; }
   .sheet-del button { width: 22px; height: 22px; padding: 0; line-height: 20px; font-size: 15px; font-weight: 700; color: #fff; background: #c62828; border: 1px solid #fff; border-radius: 4px; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
   .sheet-handle span { position: absolute; left: 2px; top: 2px; white-space: nowrap; font-weight: 700; font-size: 13px; cursor: move;
     color: #fff; background: #0050d0; padding: 1px 7px; border-radius: 3px; }
@@ -491,6 +493,8 @@
           <button id="sheetDraw" title="全体図の上をドラッグして、分割図にする範囲を四角で囲みます">＋ 範囲を描く</button>
           <button id="sheetAuto" title="写真のある範囲に、分割図を自動で並べます">自動で並べる</button>
           <button id="sheetClear" class="hidden">全部消す</button>
+          <button id="overallDraw" title="Word の全体図を何枚に分けるかを自分で決めます。全体図の上をドラッグして、Word の全体図 1 枚にしたい範囲を四角で囲みます（囲んだ数が全体図の枚数になり、縮尺はそろえます）">＋ 全体図の範囲を描く</button>
+          <button id="overallClear" class="hidden" title="自分で囲んだ全体図の範囲をすべて消します">全体図の範囲を消す</button>
         </div>
       </div>
       <div class="tool-box hidden" data-box="gis">
@@ -574,7 +578,7 @@
         <span class="docx-layout">
           <label class="inline" title="1 ページ目に、写真位置図（平面図）を入れるか。紙の大きさと向きも選べます">平面図 <select id="docxMap"><option value="on">あり</option><option value="off">なし</option></select><select id="docxMapPaper" class="map-paper"><option value="A3L">A3 横</option><option value="A3P">A3 縦</option><option value="A4L">A4 横</option><option value="A4P">A4 縦</option></select></label>
           <label class="inline" title="分割図を描いていないとき、全体図だけでは矢印と番号が詰まって見にくい（または全体図の外に写真がある）ときだけ、分割図を自動で作って全体図のあとに入れます。見やすいときは全体図だけ入れます。分割図を描いてあるときは、描いた分割図を入れます">分割図 <select id="docxAutoSheet"><option value="auto">必要なときだけ自動で作る</option><option value="off">描いたものだけ</option></select></label>
-          <label class="inline" title="写真が多くて、全体図 1 枚に入りきらないときだけ、全体図を同じ縮尺で何枚かに分けます（全体図の縮尺を決めてあるときはその縮尺で、「自由」のときは 1:10,000 で）。「1 枚にする」と、縮尺を粗くして 1 枚に入れます">全体図 <select id="docxOverallSplit"><option value="auto">入りきらないときは分ける</option><option value="off">1 枚にする</option></select></label>
+          <label class="inline" title="② の「全体図の範囲を描く」で範囲を囲んであるときは、その範囲ごとに 1 枚ずつにします（この設定は使いません）。囲んでいないときは、写真が多くて、全体図 1 枚に入りきらないときだけ、全体図を同じ縮尺で何枚かに分けます（全体図の縮尺を決めてあるときはその縮尺で、「自由」のときは 1:10,000 で）。「1 枚にする」と、縮尺を粗くして 1 枚に入れます">全体図 <select id="docxOverallSplit"><option value="auto">入りきらないときは分ける</option><option value="off">1 枚にする</option></select></label>
           <label class="inline" title="写真台帳の紙の大きさと向き">台帳 <select id="docxPaper"><option value="A3L">A3 横</option><option value="A3P">A3 縦</option><option value="A4L">A4 横</option><option value="A4P" selected>A4 縦</option></select></label>
           <label class="inline" title="写真台帳の 1 ページに、写真を縦に何段並べるか">行 <select id="docxRows" title="1 ページの行の数（縦に並べる数）"><option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option><option value="5">5</option></select></label>
           <label class="inline" title="写真台帳の 1 ページに、写真を横に何列並べるか">列 <select id="docxCols" title="1 ページの列の数（横に並べる数）"><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label>
@@ -1799,7 +1803,7 @@ function initMap() {
   map.on('mousedown', e => {
     if (!drawing) return;
     drawStart = drawLast = e.latlng;
-    drawRect = L.rectangle([e.latlng, e.latlng], { pane: 'sheetPane', color: '#0050d0', weight: 3, dashArray: '6 4', fillOpacity: 0.08, interactive: false }).addTo(map);
+    drawRect = L.rectangle([e.latlng, e.latlng], { pane: 'sheetPane', color: drawWhat === 'overall' ? '#d06000' : '#0050d0', weight: 3, dashArray: '6 4', fillOpacity: 0.08, interactive: false }).addTo(map);
   });
   map.on('mousemove', e => { if (drawing && drawStart) { drawLast = e.latlng; drawRect.setBounds([drawStart, e.latlng]); } });
   map.on('mouseup', e => finishDraw(e.latlng));
@@ -2177,7 +2181,7 @@ function mapState() {
   // 分割図を表示中でも、保存するのは全体図の表示範囲
   const ov = docxKeep ? docxKeep : sheetIdx && overallView ? overallView : { center: map.getCenter(), zoom: map.getZoom() };
   const c = L.latLng(ov.center);
-  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bridgeOffsets, bridgeHidden, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), autoAvoid: autoOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, docxOverallSplit: $('docxOverallSplit').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
+  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, overallList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bridgeOffsets, bridgeHidden, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), autoAvoid: autoOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, docxOverallSplit: $('docxOverallSplit').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
 }
 function applyMapState() {
   if (!map) return;
@@ -2211,6 +2215,7 @@ function applyMapState() {
     if (m.scaleSheet) $('scaleSheet').value = m.scaleSheet === 'none' ? 'fit' : m.scaleSheet;
   }
   sheetList = (m && m.sheetList) || [];
+  overallList = (m && m.overallList) || [];
   bridgeOffsets = (m && m.bridgeOffsets) || {};
   bridgeHidden = (m && m.bridgeHidden) || {};
   northPos = (m && m.northPos) || null;
@@ -2339,6 +2344,8 @@ let sheetIdx = 0;        // 0 = 全体図、1〜 = 分割図
 let overallView = null;  // 分割図を見ている間の、全体図の表示範囲
 let sheetList = [];      // 描いた範囲 { s, w, n, e }（緯度経度）。この数が分割図の枚数
 let sheets = [];         // 分割図 { center: [lat, lon], S, src }
+let overallList = [];    // 自分で囲んだ全体図の範囲 { s, w, n, e }。あれば、Word の全体図はこの範囲ごとに 1 枚ずつ（縮尺はそろえる）
+let overallCropB = null; // Word を作るとき、いま作っている全体図で切り出す範囲
 let docxKeep = null; // Word を作るために全体図の表示を合わせている間の、元の表示（この間に保存されても、こちらを保存する）
 let autoKeep = null; // 自動の分割図で Word を作っている間の、本当の分割図の設定（この間に保存されても、こちらを保存する）
 let rendering = false;   // Word や画像を作るために地図を動かしている間
@@ -2380,11 +2387,19 @@ function sheetPrintBounds(i) {
   const sh = sheets[i], r = sh.src, fb = sheetBounds(sh);
   return L.latLngBounds([Math.max(r.s, fb.getSouth()), Math.max(r.w, fb.getWest())], [Math.min(r.n, fb.getNorth()), Math.min(r.e, fb.getEast())]);
 }
+// 囲んだ範囲 r を縮尺 S で印刷するときの範囲（紙に入りきらないときは、紙に入る所まで）
+function rangePrintBounds(r, S) {
+  const fb = sheetBounds({ center: [(r.s + r.n) / 2, (r.w + r.e) / 2], S });
+  return L.latLngBounds([Math.max(r.s, fb.getSouth()), Math.max(r.w, fb.getWest())], [Math.min(r.n, fb.getNorth()), Math.min(r.e, fb.getEast())]);
+}
+// 自分で囲んだ全体図の縮尺：全体図の縮尺を決めてあればその縮尺、「自由」なら囲んだ範囲がどれも入る縮尺
+const overallRangeScale = (fixed = scaleAll()) => fixed || (overallList.length ? Math.max(...overallList.map(fitScale)) : null);
 const sheetRects = () => sheets.map((sh, i) => ({ bounds: sheetPrintBounds(i), label: sheetTitle(i), tag: sh.src.tag || null, i }));
 // 分割図を表示しているとき、印刷する範囲（描いた範囲）を画面の px で返す。紙いっぱいなら null
 function sheetCropBox() {
-  if (!sheetIdx || !sheets[sheetIdx - 1]) return null;
-  const size = map.getSize(), b = sheetPrintBounds(sheetIdx - 1);
+  const b = sheetIdx ? (sheets[sheetIdx - 1] ? sheetPrintBounds(sheetIdx - 1) : null) : overallCropB;
+  if (!b) return null;
+  const size = map.getSize();
   const a = map.latLngToContainerPoint(b.getNorthWest()), c = map.latLngToContainerPoint(b.getSouthEast());
   const x0 = Math.max(0, Math.floor(a.x)), y0 = Math.max(0, Math.floor(a.y)), x1 = Math.min(size.x, Math.ceil(c.x)), y1 = Math.min(size.y, Math.ceil(c.y));
   if (x1 - x0 >= size.x - 2 && y1 - y0 >= size.y - 2) return null;
@@ -2521,6 +2536,57 @@ function drawSheetRects() {
       });
     });
   });
+  drawOverallRects();
+}
+// 自分で囲んだ全体図の範囲（オレンジの点線と「全体図 1」などの札）。線をドラッグで動かせ、右上の × で消せる
+function drawOverallRects() {
+  overallList.forEach((r, i) => {
+    const bb = () => [[r.s + d[0], r.w + d[1]], [r.n + d[0], r.e + d[1]]];
+    let d = [0, 0];
+    const line = L.rectangle(bb(), { pane: 'sheetPane', color: '#d06000', weight: 2.5, dashArray: '10 6', fill: false, interactive: false }).addTo(rectLayer);
+    const grip = L.rectangle(bb(), { color: '#d06000', weight: 14, opacity: 0, fill: false, className: 'sheet-move' }).addTo(rectLayer);
+    grip.bindTooltip(`全体図 ${i + 1}（Word の全体図 1 枚にする範囲）。ドラッグで動かせます`, { sticky: true, direction: 'top', offset: [0, -8] });
+    const tag = L.marker([r.s, r.w], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'overall-tag', html: `<span>全体図 ${i + 1}</span>`, iconSize: [0, 0] }) }).addTo(rectLayer);
+    const del = L.marker([r.n, r.e], { keyboard: false, zIndexOffset: 5500,
+      icon: L.divIcon({ className: 'sheet-del', html: `<button type="button" title="全体図 ${i + 1} の範囲を消します">×</button>`, iconSize: [22, 22], iconAnchor: [30, -6] }) }).addTo(rectLayer);
+    del.on('click', () => deleteOverall(i));
+    grip.on('mousedown', e => {
+      if (drawing || (e.originalEvent && e.originalEvent.button)) return;
+      L.DomEvent.stop(e);
+      L.DomEvent.preventDefault(e.originalEvent);
+      map.dragging.disable();
+      grip.closeTooltip();
+      const p0 = e.latlng;
+      const move = ev => {
+        const ll = map.mouseEventToLatLng(ev);
+        d = [ll.lat - p0.lat, ll.lng - p0.lng];
+        line.setBounds(bb()); grip.setBounds(bb());
+        tag.setLatLng([r.s + d[0], r.w + d[1]]); del.setLatLng([r.n + d[0], r.e + d[1]]);
+      };
+      const up = () => {
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        map.dragging.enable();
+        map.getContainer().classList.remove('sheet-moving');
+        if (Math.abs(d[0]) < 1e-9 && Math.abs(d[1]) < 1e-9) return;
+        r.s += d[0]; r.n += d[0]; r.w += d[1]; r.e += d[1];
+        drawSheetRects();
+        scheduleSave();
+        showMsg('mapMsg', `全体図 ${i + 1} の範囲を動かしました。`, 'ok');
+      };
+      map.getContainer().classList.add('sheet-moving');
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    });
+  });
+}
+function deleteOverall(i) {
+  if (!overallList[i] || !confirm(`全体図 ${i + 1} の範囲を消します。よろしいですか？（Ctrl+Z で戻せます）`)) return;
+  overallList.splice(i, 1);
+  refreshSheets();
+  scheduleSave();
+  showMsg('mapMsg', overallList.length ? '全体図の範囲を消しました（Ctrl+Z で戻せます）。番号は 1 から振り直しました。'
+    : '全体図の範囲を消しました（Ctrl+Z で戻せます）。Word の全体図は、また自動で決めます。', 'ok');
 }
 // 分割図を 1 つ消す（地図の四角の右上の ×、または下の一覧の「削除」）。Ctrl+Z で戻せる
 function deleteSheet(i) {
@@ -2538,6 +2604,7 @@ function refreshSheets() {
   sel.innerHTML = '<option value="0">全体図</option>' + sheets.map((sh, i) => `<option value="${i + 1}">分割図 ${esc(sheetTitle(i))}</option>`).join('');
   $('sheetViewWrap').classList.toggle('hidden', !sheets.length);
   $('sheetClear').classList.toggle('hidden', !sheets.length);
+  $('overallClear').classList.toggle('hidden', !overallList.length);
   if (sheetIdx > sheets.length) showFigure(0);
   else if (sheetIdx > 0) applyFigureScale();
   sel.value = String(sheetIdx);
@@ -2632,14 +2699,19 @@ function toolBadges() {
 
 /* ----- 範囲を描く ----- */
 let drawing = false, drawStart = null, drawRect = null, drawLast = null;
-function startDraw() {
+let drawWhat = 'sheet'; // 描いているもの：'sheet'（分割図）か 'overall'（全体図の範囲）
+function startDraw(what = 'sheet') {
   if (sheetIdx !== 0) showFigure(0);
   drawing = true;
+  drawWhat = what;
   map.dragging.disable();
   $('map').classList.add('drawing');
-  $('sheetDraw').classList.add('on');
-  $('sheetDraw').textContent = '描くのをやめる';
-  showMsg('mapMsg', '全体図の上で、分割図にしたい範囲をドラッグして四角で囲んでください（描いている間は、矢印と番号を薄くし、その上からでも描けます）。');
+  const btn = what === 'overall' ? $('overallDraw') : $('sheetDraw');
+  btn.classList.add('on');
+  btn.textContent = '描くのをやめる';
+  showMsg('mapMsg', what === 'overall'
+    ? '全体図の上で、Word の全体図 1 枚にしたい範囲をドラッグして四角で囲んでください（囲んだ数が全体図の枚数になります。縮尺はそろえます）。'
+    : '全体図の上で、分割図にしたい範囲をドラッグして四角で囲んでください（描いている間は、矢印と番号を薄くし、その上からでも描けます）。');
 }
 function endDraw() {
   drawing = false; drawStart = null;
@@ -2648,6 +2720,8 @@ function endDraw() {
   $('map').classList.remove('drawing');
   $('sheetDraw').classList.remove('on');
   $('sheetDraw').textContent = '＋ 範囲を描く';
+  $('overallDraw').classList.remove('on');
+  $('overallDraw').textContent = '＋ 全体図の範囲を描く';
 }
 function finishDraw(latlng) {
   if (!drawing || !drawStart) return;
@@ -2655,6 +2729,15 @@ function finishDraw(latlng) {
   const a = map.latLngToContainerPoint(b.getNorthWest()), c = map.latLngToContainerPoint(b.getSouthEast());
   endDraw();
   if (Math.abs(c.x - a.x) < 12 || Math.abs(c.y - a.y) < 12) return showMsg('mapMsg', '範囲が小さすぎます。もう一度、ドラッグして四角で囲んでください。', 'warn');
+  if (drawWhat === 'overall') {
+    const r = { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() };
+    overallList.push(r);
+    refreshSheets();
+    scheduleSave();
+    const S = overallRangeScale(), cut = fitScale(r) > S;
+    return showMsg('mapMsg', `全体図 ${overallList.length} の範囲を追加しました。Word の全体図は、囲んだ範囲ごとに 1 枚ずつ、同じ縮尺（${fmtScale(S)}）で入ります。`
+      + (cut ? `この範囲は縮尺 ${fmtScale(S)} の紙に入りきらないので、入る所だけを全体図にします。` : ''), cut ? 'warn' : 'ok');
+  }
   sheetList.push({ s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() });
   refreshSheets();
   scheduleSave();
@@ -2662,6 +2745,14 @@ function finishDraw(latlng) {
   showMsg('mapMsg', `分割図「${sheetTitle(sheets.length - 1)}」を追加しました（縮尺は、すべての分割図で ${fmtScale(sh.S)}）。` + sheetFitWarn(sheets.length - 1), sheetFitWarn(sheets.length - 1) ? 'warn' : 'ok');
 }
 $('sheetDraw').onclick = () => drawing ? endDraw() : startDraw();
+$('overallDraw').onclick = () => drawing ? endDraw() : startDraw('overall');
+$('overallClear').onclick = () => {
+  if (!confirm(`全体図の範囲 ${overallList.length} 個をすべて消します。よろしいですか？（Ctrl+Z で戻せます）`)) return;
+  overallList = [];
+  refreshSheets();
+  scheduleSave();
+  showMsg('mapMsg', '全体図の範囲を消しました。Word の全体図は、また自動で決めます。', 'ok');
+};
 window.addEventListener('mouseup', () => { if (drawing && drawStart) finishDraw(null); });
 
 $('sheetAuto').onclick = () => {
@@ -6371,7 +6462,7 @@ function applyDocState(st) {
       setDocxLayout(m);
       applyFontPreview();
       $('scaleAll').value = m.scaleAll; $('scaleSheet').value = m.scaleSheet;
-      sheetList = m.sheetList || []; northPos = m.northPos || null; scalePos = m.scalePos || null;
+      sheetList = m.sheetList || []; overallList = m.overallList || []; northPos = m.northPos || null; scalePos = m.scalePos || null;
       minis.forEach(x => x.map.remove()); minis = []; $('galGrid').innerHTML = ''; // 分割図の名前も作り直す
       refreshSheets();
       applyFigureScale();
@@ -6825,8 +6916,14 @@ async function makeMapPages(progress, opts = {}) {
         computeSheets();
       }
     }
-    // 写真が多くて全体図 1 枚に入りきらないときだけ、全体図を同じ縮尺で何枚かに分ける
-    if (docxWithMap() && map && docxKeep && $('docxOverallSplit').value === 'auto') {
+    // 全体図の範囲を自分で囲んであるときは、その範囲ごとに 1 枚ずつ（縮尺はそろえる）
+    if (docxWithMap() && map && docxKeep && overallList.length) {
+      const S = overallRangeScale(docxKeep.scaleAll === 'free' ? 0 : +docxKeep.scaleAll);
+      parts = { S, centers: overallList.map(r => [(r.s + r.n) / 2, (r.w + r.e) / 2]), crops: overallList.map(r => rangePrintBounds(r, S)) };
+      parts.missing = byNumber().filter(p => p.lat != null && !parts.crops.some(b => b.contains([p.lat, p.lon]))).map(p => p.no);
+    }
+    // 囲んでいないときは、写真が多くて全体図 1 枚に入りきらないときだけ、全体図を同じ縮尺で何枚かに分ける
+    else if (docxWithMap() && map && docxKeep && $('docxOverallSplit').value === 'auto') {
       showFigure(0);
       const S0 = docxKeep.scaleAll === 'free' ? 0 : +docxKeep.scaleAll, limit = S0 || OVERALL_SPLIT_SCALE;
       if (overallNeed() > limit * 1.001) {
@@ -6839,12 +6936,15 @@ async function makeMapPages(progress, opts = {}) {
     else if (docxWithMap() && map && sheets.length) { showFigure(0); fitOverallForDocx(true); }
     if (docxKeep) {
       const c = map.getCenter();
-      fitInfo = { was: docxKeep.scaleAll, scale: $('scaleAll').value, frames: sheets.length, parts: parts ? parts.centers.length : 0,
+      fitInfo = { was: docxKeep.scaleAll, scale: $('scaleAll').value, frames: sheets.length, parts: parts ? parts.centers.length : 0, drawn: !!(parts && parts.crops), missing: parts && parts.missing,
         moved: Math.abs(c.lat - docxKeep.center.lat) > 1e-7 || Math.abs(c.lng - docxKeep.center.lng) > 1e-7 || Math.abs(map.getZoom() - docxKeep.zoom) > 1e-6 };
     }
     // 全体図と分割図を 1 枚ずつ表示しながら作り、最後に元の表示に戻す
     const figs = [...(parts
-      ? parts.centers.map((c, j) => ({ key: 'o' + (j + 1), idx: 0, view: c, name: `全体図 ${j + 1}/${parts.centers.length}`, caption: `図　写真位置図（全体図 ${j + 1}/${parts.centers.length}）` }))
+      ? parts.centers.map((c, j) => {
+        const n = parts.centers.length, t = n > 1 ? `全体図 ${j + 1}/${n}` : '全体図';
+        return { key: 'o' + (j + 1), idx: 0, view: c, crop: parts.crops && parts.crops[j], name: t, caption: `図　写真位置図（${t}）` };
+      })
       : [{ key: 'o', idx: 0, name: '全体図', caption: sheets.length ? '図　写真位置図（全体図）' : '図　写真位置図' }]),
       ...sheets.map((sh, i) => ({ key: 's' + (i + 1), idx: i + 1, name: `分割図 ${sheetTitle(i)}`, caption: `図　写真位置図（${sheetTitle(i)}）` }))];
     for (const f of docxWithMap() ? figs : []) {
@@ -6852,7 +6952,8 @@ async function makeMapPages(progress, opts = {}) {
       progress(figs.length > 1 ? `写真位置図を作っています… ${f.name}` : '写真位置図を作っています…');
       showFigure(f.idx);
       if (f.view) map.setView(f.view, zoomForScale(parts.S, f.view[0]), { animate: false }); // 分けた全体図の 1 枚
-      pages.push(await renderFigurePage(asShapes, f.caption, f.key));
+      overallCropB = f.crop || null; // 自分で囲んだ全体図は、囲んだ範囲だけを切り出す
+      try { pages.push(await renderFigurePage(asShapes, f.caption, f.key)); } finally { overallCropB = null; }
     }
   } finally {
     if (autoKeep) {
@@ -6876,7 +6977,10 @@ async function makeMapPages(progress, opts = {}) {
   }
   // 保存したときのお知らせに添える
   const what = fitInfo && fitInfo.frames ? '写真と分割図の範囲' : '写真';
-  const overallNote = !docxWithMap() || !fitInfo ? '' : fitInfo.parts
+  const overallNote = !docxWithMap() || !fitInfo ? '' : fitInfo.drawn
+    ? `\n全体図は、自分で囲んだ範囲ごとに ${fitInfo.parts} 枚にしました（縮尺 ${fmtScale(+fitInfo.scale)}）。`
+      + (fitInfo.missing.length ? `\nNo.${fitInfo.missing.join('、No.')} は、どの全体図の範囲にも入っていません。` : '')
+    : fitInfo.parts
     ? `\n写真が多くて全体図 1 枚には入りきらないので、全体図を縮尺 ${fmtScale(+fitInfo.scale)} で ${fitInfo.parts} 枚に分けました。`
     : fitInfo.scale !== fitInfo.was
     ? `\nWord の全体図は、${what}が全部入る縮尺 ${fmtScale(+fitInfo.scale)} にしました${fitInfo.was === 'free' ? '' : `（画面の全体図は ${fmtScale(+fitInfo.was)} のまま）`}。`
