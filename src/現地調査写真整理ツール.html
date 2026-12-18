@@ -594,6 +594,9 @@
           <label title="平面図（写真位置図）を印刷する紙。③ の「平面図」と同じ設定です">平面図の紙
             <select id="mapPaper" class="map-paper"><option value="A3L">A3 横</option><option value="A3P">A3 縦</option><option value="A4L">A4 横</option><option value="A4P">A4 縦</option></select>
           </label>
+          <label title="「分割図ごとに 1 から」にすると、分割図ごとに番号を 1、2、3… と振り直します（写真台帳では「1-3」のように分割図の名前を付けます。どの分割図にも入らない写真は「その他-1」…）。分割図を描いたときだけ使えます">番号の振り方
+            <select id="numMode"><option value="all">通し番号</option><option value="sheet">分割図ごとに 1 から</option></select>
+          </label>
           <button id="sheetDraw" title="全体図の上をドラッグして、分割図にする範囲を四角で囲みます">＋ 範囲を描く</button>
           <button id="sheetAuto" title="写真のある範囲に、分割図を自動で並べます">自動で並べる</button>
           <button id="sheetClear" class="hidden">全部消す</button>
@@ -797,8 +800,9 @@ function docxSplitSize() {
   const n = +$('docxSplit').value || 0, per = docxRows() * docxCols();
   return n ? Math.max(per, Math.floor(n / per) * per) : 0;
 }
-const titleOf = (no, name) => titleFmt().replace(/\{番号2桁\}/g, pad(no, 2)).replace(/\{番号\}/g, no)
-  .replace(/\{丸数字\}/g, circled(no)).replace(/\{ファイル名\}/g, name.replace(/\.[^.]+$/, ''));
+// pre は、分割図ごとに番号を振るときの分割図の名前（「1-3」のように付ける）
+const titleOf = (no, name, pre = '') => titleFmt().replace(/\{番号2桁\}/g, (pre ? pre + '-' : '') + pad(no, 2)).replace(/\{番号\}/g, (pre ? pre + '-' : '') + no)
+  .replace(/\{丸数字\}/g, (pre ? pre + '-' : '') + circled(no)).replace(/\{ファイル名\}/g, name.replace(/\.[^.]+$/, ''));
 const arrowColor = () => $('mapArrowColor').value || RED;
 const labelColor = () => $('mapLabelColor').value || RED;
 
@@ -1127,6 +1131,7 @@ function assignNumbers() {
     // 手で並べ替えた順に 1 から。並べ替えたあとで対象にした写真は、後ろに付ける
     used.sort((a, b) => (a.seq ?? 1e9) - (b.seq ?? 1e9)).forEach((p, i) => { p.no = i + 1; });
     photos.filter(p => !p.use).forEach(p => { p.no = null; });
+    subMap = null;
     return;
   }
   const nums = used.map(trailingNum);
@@ -1134,12 +1139,52 @@ function assignNumbers() {
   const ok = !pickSet && nums.every(n => n != null) && new Set(nums).size === nums.length;
   used.forEach((p, i) => { p.no = ok ? nums[i] : i + 1; });
   photos.filter(p => !p.use).forEach(p => { p.no = null; });
+  subMap = null;
 }
 // 位置図・台帳に出す順（対象の写真だけ、番号順）
-const byNumber = () => photos.filter(p => p.use).sort((a, b) => a.no - b.no);
+const byNo = () => photos.filter(p => p.use).sort((a, b) => a.no - b.no);
+// 番号の振り方が「分割図ごとに 1 から」のときは、分割図の順（どの分割図にも入らない写真は最後）に並べる
+const byNumber = () => {
+  const l = byNo();
+  return numBySheet() ? l.sort((a, b) => subGroup(a) - subGroup(b) || a.no - b.no) : l;
+};
+/* ----- 番号の振り方：「分割図ごとに 1 から」のときは、写真が入っている分割図ごとに 1、2、3…（台帳などでは「分割図の名前-番号」） ----- */
+// 描いた分割図があるときだけ（Word を作る間だけの自動の分割図では、番号は変えない）
+function numBySheet() {
+  try { return $('numMode').value === 'sheet' && sheetList.length > 0 && !autoKeep && sheets.length > 0; }
+  catch (e) { return false; } // 起動の途中（まだ分割図の変数ができていないとき）
+}
+let subMap = null, subSig = '';
+function subOf(p) {
+  if (!p || !p.use || !numBySheet()) return null;
+  if (!subMap) {
+    subMap = new Map();
+    const cnt = new Map(), boxes = sheets.map((sh, k) => sheetPrintBounds(k));
+    for (const q of byNo()) {
+      // 写真が入っている分割図（重なっているときは番号の小さい分割図）。どれにも入らない写真は「その他」
+      const i = q.lat == null ? -1 : boxes.findIndex(b => b.contains([q.lat, q.lon]));
+      const n = (cnt.get(i) || 0) + 1;
+      cnt.set(i, n);
+      subMap.set(q, { i, n, pre: i < 0 ? 'その他' : sheetTitle(i) });
+    }
+  }
+  return subMap.get(p) || null;
+}
+const subGroup = p => { const x = subOf(p); return !x || x.i < 0 ? 1e9 : x.i; };
+const dispNo = p => { const x = subOf(p); return x ? x.n : p.no; };                  // 図の丸の中の番号
+const subPre = p => { const x = subOf(p); return x ? x.pre : ''; };                  // 番号の前に付ける分割図の名前
+const dispLabel = p => { const x = subOf(p); return x ? `${x.pre}-${x.n}` : String(p.no); }; // 台帳・一覧の番号
+// 写真の場所や分割図、番号が変わったら、分割図ごとの番号を付け直す（変わったときだけ、地図の番号と一覧を描き直す）
+function refreshSubNumbers() {
+  subMap = null;
+  const sig = numBySheet() ? byNo().map(p => p.name + ':' + dispLabel(p)).join('|') : '';
+  if (sig === subSig) return;
+  subSig = sig;
+  if (typeof renderMarkers === 'function' && map) { renderMarkers(); renderMapList(); scheduleGallery(); }
+}
 // 画面の一覧に並べる順（対象の写真を番号順、そのあとに対象外の写真を名前順）
 const listOrder = () => [...byNumber(), ...photos.filter(p => !p.use).sort(nameCmp)];
-const noText = p => p.use ? `No.${p.no}` : '対象外';
+const noText = p => p.use ? `No.${dispLabel(p)}` : '対象外';
 
 /* ----- 番号を詰める（ファイル名ごと 1 から振り直す） ----- */
 function prefixOf(p) {
@@ -1163,7 +1208,7 @@ function renderRenumberNotice() {
   if (pickSet && !pickedFiles && nameClashes(plan).length) plan = []; // （写真だけを選んだときは rename フォルダに保存するので、ぶつからない） // 選ばなかった写真と名前がぶつかるときは、詰めるお知らせを出さない
   const used = byNumber();
   const missing = [];
-  if (used.length) for (let n = 1; n <= used[used.length - 1].no; n++) if (!used.some(p => p.no === n)) missing.push(n);
+  if (used.length) for (let n = 1, max = Math.max(...used.map(p => p.no)); n <= max; n++) if (!used.some(p => p.no === n)) missing.push(n);
   const excl = photos.filter(p => !p.use).length;
   let text = '';
   if (plan.length && manualOrder()) {
@@ -1273,6 +1318,7 @@ function snapshot() {
 let saveTimer = null;
 function scheduleSave() {
   if (!ready) return;
+  refreshSubNumbers();
   queueHistory();
   if ($('mapLabelResetAll')) $('mapLabelResetAll').classList.toggle('hidden', !photos.some(p => p.label || p.alen));
   renderViewerInfo(); // 開いている写真の番号や説明を、今の内容にする
@@ -2336,7 +2382,7 @@ function mapState() {
   // 分割図を表示中でも、保存するのは全体図の表示範囲
   const ov = docxKeep ? docxKeep : sheetIdx && overallView ? overallView : { center: map.getCenter(), zoom: map.getZoom() };
   const c = L.latLng(ov.center);
-  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, overallList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bridgeOffsets, bridgeHidden, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), autoAvoid: autoOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, docxOverallSplit: $('docxOverallSplit').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
+  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, overallList, northPos, scalePos, layer: $('mapLayer').value, qmap, bridges: bridgeOn(), bridgeOffsets, bridgeHidden, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), autoAvoid: autoOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, docxOverallSplit: $('docxOverallSplit').value, numMode: $('numMode').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
 }
 function applyMapState() {
   if (!map) return;
@@ -2525,6 +2571,7 @@ function fitScale(r) {
 function computeSheets() {
   const S = scaleSheetFixed() || (sheetList.length ? Math.max(...sheetList.map(fitScale)) : null);
   sheets = sheetList.map(r => ({ center: [(r.s + r.n) / 2, (r.w + r.e) / 2], S, src: r }));
+  subMap = null;
 }
 // 分割図として実際に印刷される範囲（中心と縮尺から決まる、平面図の紙の枠）
 function sheetBounds(sh) {
@@ -2767,6 +2814,7 @@ function refreshSheets() {
   updateScaleInfo();
   scheduleGallery();
   toolBadges();
+  if (!rendering) refreshSubNumbers();
 }
 // 縮尺が決まっている図では拡大縮小を止め、縮尺どおりの拡大率にする
 function lockZoom(locked) {
@@ -3021,7 +3069,7 @@ function renderGallery() {
       if (p.lat == null) continue;
       const pt = mm.latLngToContainerPoint([p.lat, p.lon]);
       if (pt.x < 0 || pt.y < 0 || pt.x > w || pt.y > mm.getSize().y) continue;
-      inside.push(p.no);
+      inside.push(numBySheet() ? dispLabel(p) : p.no);
       const as = 100 * arrowScale() * f, ls = 30 * labelScale() * f, o = labelOffset(p, m.auto), g = leaderLine(p, o), lw = leaderW();
       if (g) {
         const ll = [mm.containerPointToLatLng([pt.x + g.x1 * f, pt.y + g.y1 * f]), mm.containerPointToLatLng([pt.x + g.x2 * f, pt.y + g.y2 * f])];
@@ -3031,7 +3079,7 @@ function renderGallery() {
       L.marker([p.lat, p.lon], { interactive: false, keyboard: false,
         icon: L.divIcon({ className: 'pm', html: arrowSvg(p.dir, arrowScale() * f, false, arrowLen(p, m.auto)), iconSize: [as, as], iconAnchor: [as / 2, as / 2] }) }).addTo(m.marks);
       L.marker(mm.containerPointToLatLng([pt.x + o.dx * f, pt.y + o.dy * f]), { interactive: false, keyboard: false,
-        icon: L.divIcon({ className: 'pm', html: labelSvg(p.no, labelScale() * f, false), iconSize: [ls, ls], iconAnchor: [ls / 2, ls / 2] }) }).addTo(m.marks);
+        icon: L.divIcon({ className: 'pm', html: labelSvg(dispNo(p), labelScale() * f, false), iconSize: [ls, ls], iconAnchor: [ls / 2, ls / 2] }) }).addTo(m.marks);
     }
     const card = $('galGrid').children[i];
     card.querySelector('.gal-info').textContent = `縮尺 ${fmtScale(sh.S)}　・　写真 ${inside.length ? 'No.' + inside.join('、') : 'なし'}`;
@@ -3048,7 +3096,7 @@ function arrowIcon(p) {
 }
 function labelIcon(p) {
   const s = 30 * labelScale() * viewF;
-  return L.divIcon({ className: 'pm', html: labelSvg(p.no, labelScale() * viewF, p === selected), iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
+  return L.divIcon({ className: 'pm', html: labelSvg(dispNo(p), labelScale() * viewF, p === selected), iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
 }
 function labelLatLng(p) {
   const a = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p);
@@ -3181,7 +3229,7 @@ function overlaps(p) {
 function mapItemSub(p) {
   if (p.lat == null) return '<span class="warn">位置の記録がありません</span>';
   const ov = overlaps(p);
-  const ovText = ov.length ? `<br><span class="warn">No.${ov.map(q => q.no).join('、No.')} と同じ位置で重なっています（ドラッグでずらせます）</span>` : '';
+  const ovText = ov.length ? `<br><span class="warn">No.${ov.map(dispLabel).join('、No.')} と同じ位置で重なっています（ドラッグでずらせます）</span>` : '';
   if (!p.gps) return '位置を手で置きました' + ovText;
   const parts = [moved(p) && '位置', turned(p) && '向き'].filter(Boolean);
   return (parts.length ? `<span class="warn">${parts.join('と')}を修正しました</span>` : '写真の記録どおり') + ovText;
@@ -3207,7 +3255,7 @@ function renderMapList() {
     const d = norm360(p.dir);
     div.innerHTML = `
       <div class="mi-head">${p.use ? '<span class="grip" title="ドラッグで番号の順番を変えられます">⠿</span>' : ''}${p.thumb ? `<img class="thumb open" src="${p.thumb}" alt="" title="クリックで写真を大きく見る">` : `<div class="noimg">${esc(p.ext.toUpperCase())}</div>`}
-        <div>${p.use ? `<label class="no-in" title="番号を入れると、その番号に並べ替えます">No.<input type="number" class="noin" min="1" max="${byNumber().length}" value="${p.no}"></label>` : `<b>${noText(p)}</b>`} <span class="fn"></span><div class="sub"></div></div></div>
+        <div>${p.use && !numBySheet() ? `<label class="no-in" title="番号を入れると、その番号に並べ替えます">No.<input type="number" class="noin" min="1" max="${byNumber().length}" value="${p.no}"></label>` : `<b>${noText(p)}</b>`} <span class="fn"></span><div class="sub"></div></div></div>
       <div class="mi-dir">方向 <input type="range" class="dr" min="0" max="359" value="${d}"><input type="number" class="dnum" min="0" max="359" value="${d}"><span class="dn">${dirName(d)}</span></div>
       <div class="mi-btns">
         <label class="inline-check"><input type="checkbox" class="use" ${p.use ? 'checked' : ''}> 対象にする</label>
@@ -3285,7 +3333,7 @@ function startPlacing(p) {
   $('map').classList.add('placing');
   renderMapList();
   $('map').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  showMsg('mapMsg', `${p.use ? `No.${p.no}` : p.name} を撮った場所を、地図の上でクリックしてください（Esc でやめる）。`);
+  showMsg('mapMsg', `${p.use ? `No.${dispLabel(p)}` : p.name} を撮った場所を、地図の上でクリックしてください（Esc でやめる）。`);
 }
 function endPlacing(msg) {
   if (!placing) return;
@@ -3302,7 +3350,7 @@ function placeAt(latlng) {
   $('map').classList.remove('placing');
   if (p.use) { renderMapAll(); scheduleSave(); } else setUse(p, true);
   select(p, false);
-  showMsg('mapMsg', `No.${p.no} を置きました。矢印をドラッグすると動かせます。向きは、矢印をクリックすると出る ⟳ か、一覧の「方向」で直せます。`, 'ok');
+  showMsg('mapMsg', `No.${dispLabel(p)} を置きました。矢印をドラッグすると動かせます。向きは、矢印をクリックすると出る ⟳ か、一覧の「方向」で直せます。`, 'ok');
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && placing) endPlacing('置くのをやめました。'); });
 
@@ -3338,7 +3386,7 @@ $('mapList').addEventListener('click', e => {
   } else if (e.target.classList.contains('unplace')) {
     p.lat = p.lon = null;
     renderMapAll(); scheduleSave();
-    showMsg('mapMsg', `No.${p.no} の位置を外しました。`, 'ok');
+    showMsg('mapMsg', `No.${dispLabel(p)} の位置を外しました。`, 'ok');
     return;
   }
   if (e.target.tagName !== 'INPUT') select(p, true);
@@ -3366,11 +3414,18 @@ function setDocxLayout(m) {
   $('docxSplit').value = [10, 20, 30, 50, 100].includes(m.docxSplit) ? String(m.docxSplit) : '0';
   $('docxAutoSheet').value = m.docxAutoSheet === 'off' ? 'off' : 'auto';
   $('docxOverallSplit').value = m.docxOverallSplit === 'off' ? 'off' : 'auto';
+  $('numMode').value = m.numMode === 'sheet' ? 'sheet' : 'all';
   $('docxMapPaper').value = PAPERS[m.mapPaper] ? m.mapPaper : 'A3L';
   $('docxPaper').value = PAPERS[m.ledgerPaper] ? m.ledgerPaper : 'A4P';
   if ($('docxMapPaper').value !== $('mapPaper').value || PAPER_W_M !== planPaper().mapW / 1440 * 0.0254) applyPlanPaper();
   if (typeof updateLedgerCount === 'function') updateLedgerCount();
 }
+$('numMode').addEventListener('change', () => {
+  if ($('numMode').value === 'sheet' && !sheetList.length) showMsg('mapMsg', '分割図ごとの番号は、分割図を描くと使えます（「＋ 範囲を描く」か「自動で並べる」）。今は通し番号のままです。', 'warn');
+  else showMsg('mapMsg', $('numMode').value === 'sheet' ? '分割図ごとに、番号を 1 から振り直しました（写真台帳では「1-3」のように分割図の名前を付けます）。' : '通し番号に戻しました。', 'ok');
+  scheduleSave();
+  renderLedger();
+});
 ['docxMap', 'docxRows', 'docxCols', 'docxPaper', 'docxSplit', 'docxAutoSheet', 'docxOverallSplit'].forEach(id => $(id).addEventListener('change', () => { updateLedgerCount(); scheduleSave(); }));
 document.querySelectorAll('.map-paper').forEach(el => el.addEventListener('change', () => {
   $('docxMapPaper').value = el.value;
@@ -3384,7 +3439,7 @@ function applyFontPreview() {
   $('docxTitleHint').textContent = `例：${titleOf(1, '現地踏査_01.jpeg')}　（{番号} {番号2桁} {丸数字} {ファイル名} が使えます）`;
   document.querySelectorAll('#ledgerList .lc').forEach(div => {
     const p = photos.find(q => q.name === div.dataset.name);
-    if (p && p.use) div.querySelector('.lc-no').textContent = titleOf(p.no, p.name);
+    if (p && p.use) div.querySelector('.lc-no').textContent = titleOf(dispNo(p), p.name, subPre(p));
   });
 }
 ['docxFontSel', 'docxFont', 'docxSize', 'docxTitle'].forEach(id => $(id).addEventListener('input', () => { applyFontPreview(); scheduleSave(); }));
@@ -3498,7 +3553,7 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
   }
   for (const p of shown) {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p);
-    const img = await svgImg(labelSvg(p.no, labelScale(), false));
+    const img = await svgImg(labelSvg(dispNo(p), labelScale(), false));
     if (img) ctx.drawImage(img, (pt.x + o.dx) * k - ls / 2, (pt.y + o.dy) * k - ls / 2, ls, ls);
   }
 
@@ -6648,7 +6703,7 @@ function renderViewerInfo() {
   const p = viewerPhoto;
   if (!p) return;
   const d = norm360(p.dir);
-  $('viewerTitle').textContent = `${p.use ? titleOf(p.no, p.name) : '対象外'}　${p.name}`;
+  $('viewerTitle').textContent = `${p.use ? titleOf(dispNo(p), p.name, subPre(p)) : '対象外'}　${p.name}`;
   $('viewerInfo').innerHTML = `<div class="sub">撮影 ${fmtDate(p.date)}　・　撮影方向 ${dirName(d)}（${d}°）${p.lat == null ? '　・　位置の記録なし' : ''}</div>` +
     (p.desc ? `<div class="desc"></div>` : '');
   if (p.desc) $('viewerInfo').querySelector('.desc').textContent = p.desc;
@@ -6877,14 +6932,14 @@ function renderLedger() {
     div.innerHTML = `
       <div class="lc-img">${p.thumb ? `<img src="${p.thumb}" alt="">` : `<span class="muted">${esc(p.ext.toUpperCase())}（表示できません）</span>`}</div>
       <div>
-        <div class="lc-head">${p.use ? '<span class="grip" title="ドラッグで番号の順番を変えられます">⠿</span>' : ''}<span class="lc-no"></span>${p.use ? `<label class="no-in" title="番号を入れると、その番号に並べ替えます">番号 <input type="number" class="noin" min="1" max="${byNumber().length}" value="${p.no}"></label>` : ''}</div>
+        <div class="lc-head">${p.use ? '<span class="grip" title="ドラッグで番号の順番を変えられます">⠿</span>' : ''}<span class="lc-no"></span>${p.use && !numBySheet() ? `<label class="no-in" title="番号を入れると、その番号に並べ替えます">番号 <input type="number" class="noin" min="1" max="${byNumber().length}" value="${p.no}"></label>` : ''}</div>
         <div class="sub"><span class="fn"></span> ・ 撮影 ${fmtDate(p.date)} ・ 撮影方向 ${dirName(d)}（${d}°）</div>
         <label style="margin-top:6px">説明<textarea class="desc" rows="3" placeholder="例：宅盤より施工箇所を望む"></textarea></label>
         <div class="lc-btns"><label class="check"><input type="checkbox" class="use" ${p.use ? 'checked' : ''}> 対象にする（位置図と写真台帳に載せる）</label>
         <button class="small remove-photo" title="間違えて入れた写真を、使う写真から外します（写真のファイルは消しません。Ctrl+Z か、上の「外した写真を戻す」で戻せます）">外す</button></div>
       </div>`;
     div.querySelector('.fn').textContent = p.name;
-    div.querySelector('.lc-no').textContent = p.use ? titleOf(p.no, p.name) : '対象外';
+    div.querySelector('.lc-no').textContent = p.use ? titleOf(dispNo(p), p.name, subPre(p)) : '対象外';
     div.querySelector('.desc').value = p.desc;
     list.appendChild(div);
   }
@@ -7065,7 +7120,7 @@ async function buildDocx(pages, entries, layout = { rows: 3, cols: 1, plan: PAPE
       entries.forEach((e, i) => {
         rows += `<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="${RH}"/></w:trPr>` +
           `<w:tc><w:tcPr><w:tcW w:w="${CW1}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${picXml(e, i, CW1 - 290, RH - 119)}</w:tc>` +
-          `<w:tc><w:tcPr><w:tcW w:w="${CW2}" w:type="dxa"/></w:tcPr>${para(titleOf(e.no, e.name))}${para('')}${descXml(e)}</w:tc></w:tr>`;
+          `<w:tc><w:tcPr><w:tcW w:w="${CW2}" w:type="dxa"/></w:tcPr>${para(titleOf(e.no, e.name, e.pre))}${para('')}${descXml(e)}</w:tc></w:tr>`;
       });
     } else {
       // 2 列以上：1 マスに、上に写真、下に番号と説明。説明は 2 行ぶんの場所をとる
@@ -7078,7 +7133,7 @@ async function buildDocx(pages, entries, layout = { rows: 3, cols: 1, plan: PAPE
         for (let c = 0; c < colsN; c++) {
           const i = r * colsN + c, e = entries[i];
           cells += `<w:tc><w:tcPr><w:tcW w:w="${CW}" w:type="dxa"/></w:tcPr>` +
-            (e ? `${picXml(e, i, bw, bh)}${para(titleOf(e.no, e.name))}${descXml(e)}` : '<w:p/>') + '</w:tc>';
+            (e ? `${picXml(e, i, bw, bh)}${para(titleOf(e.no, e.name, e.pre))}${descXml(e)}` : '<w:p/>') + '</w:tc>';
         }
         rows += `<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="${RH}"/></w:trPr>${cells}</w:tr>`;
       }
@@ -7146,8 +7201,8 @@ async function renderFigurePage(asShapes, caption, key) {
   if (asShapes && marksOn) for (const p of byNumber().filter(q => q.lat != null)) {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p), g = leaderLine(p, o);
     if (pt.x < box.x || pt.y < box.y || pt.x > box.x + box.w || pt.y > box.y + box.h) continue; // この図の外の写真は載せない（Word で図の外にはみ出さないように）
-    marks.push({ no: p.no, dir: norm360(p.dir), gap: arrowGap(), alen: arrowLen(p), ax: X(pt.x), ay: Y(pt.y), lx: X(pt.x + o.dx), ly: Y(pt.y + o.dy),
-      as: arrowScale() / W, ls: labelScale() / W, labelPng: await labelPng(p.no),
+    marks.push({ no: dispLabel(p), dir: norm360(p.dir), gap: arrowGap(), alen: arrowLen(p), ax: X(pt.x), ay: Y(pt.y), lx: X(pt.x + o.dx), ly: Y(pt.y + o.dy),
+      as: arrowScale() / W, ls: labelScale() / W, labelPng: await labelPng(dispNo(p)),
       leader: g && { x1: X(pt.x + g.x1), y1: Y(pt.y + g.y1), x2: X(pt.x + g.x2), y2: Y(pt.y + g.y2), w: leaderW().line / W } });
   }
   // 見る窓で番号をつかむための位置（画像の px）。写真の番号の丸と、全体図の分割図の番号の札
@@ -7285,7 +7340,7 @@ async function makeMapPages(progress, opts = {}) {
     if (docxWithMap() && map && docxKeep && overallList.length) {
       const S = overallRangeScale(docxKeep.scaleAll === 'free' ? 0 : +docxKeep.scaleAll);
       parts = { S, centers: overallList.map(r => [(r.s + r.n) / 2, (r.w + r.e) / 2]), crops: overallList.map(r => rangePrintBounds(r, S)) };
-      parts.missing = byNumber().filter(p => p.lat != null && !parts.crops.some(b => b.contains([p.lat, p.lon]))).map(p => p.no);
+      parts.missing = byNumber().filter(p => p.lat != null && !parts.crops.some(b => b.contains([p.lat, p.lon]))).map(dispLabel);
     }
     // 囲んでいないときは、写真が多くて全体図 1 枚に入りきらないときだけ、全体図を同じ縮尺で何枚かに分ける
     else if (docxWithMap() && map && docxKeep && $('docxOverallSplit').value === 'auto') {
@@ -7364,7 +7419,7 @@ async function makeLedgerBlob(pages, list, progress, label = '') {
   await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => {
     while (next < list.length) {
       const i = next++, p = list[i];
-      entries[i] = { no: p.no, name: p.name, desc: p.desc, img: await photoJpeg(p) };
+      entries[i] = { no: dispNo(p), pre: subPre(p), name: p.name, desc: p.desc, img: await photoJpeg(p) };
       progress(`${label}写真を入れています… ${++done} / ${list.length}`);
     }
   }));
@@ -7397,7 +7452,7 @@ async function makeSplitDocx() {
     const pages = docxWithMap() ? await makeMapPages(progress) : (mapNote = '', []);
     const base = `写真台帳_${stamp()}`, saved = [];
     for (const [i, g] of groups.entries()) {
-      const a = g[0].no, b = g[g.length - 1].no;
+      const a = dispLabel(g[0]), b = dispLabel(g[g.length - 1]);
       const label = `（${i + 1} / ${groups.length}：${a === b ? `No.${a}` : `No.${a}〜${b}`}）`;
       const blob = await makeLedgerBlob(i === 0 ? pages : [], g, progress, label);
       const name = `${base}_${i + 1}（${a === b ? `No.${a}` : `No.${a}-${b}`}）.docx`;
