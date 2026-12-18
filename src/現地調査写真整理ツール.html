@@ -3485,7 +3485,11 @@ function applyFontPreview() {
 }
 ['docxFontSel', 'docxFont', 'docxSize', 'docxTitle'].forEach(id => $(id).addEventListener('input', () => { applyFontPreview(); scheduleSave(); }));
 $('docxFontSel').addEventListener('change', () => { applyFontPreview(); if ($('docxFontSel').value === 'other') $('docxFont').focus(); });
-$('mapFit').onclick = fitAll;
+$('mapFit').onclick = () => {
+  fitAll();
+  const stray = strayPhotos(); // 遠く離れた写真があると、全体がとても広くなるので知らせる
+  if (stray.length) showMsg('mapMsg', strayText(stray), 'warn');
+};
 
 // 画面に見えている地図と矢印を、そのまま1枚の画像にする
 const loadImg = (src, cors) => new Promise(res => {
@@ -7290,7 +7294,9 @@ function autoDocxSheets() {
 // Word の全体図に、写真と分割図の範囲（withFrames のとき）が全部入るようにする（矢印と番号が切れないよう、ふちから少し内側に）。
 // 縮尺が決まっていて全部入っていれば、そのまま。入らないときや「自由」のときは、全部入るいちばん詳しいきりのいい縮尺にする
 function fitOverallForDocx(withFrames) {
-  const pts = byNumber().filter(p => p.lat != null).map(p => [p.lat, p.lon]);
+  // 分割図の範囲も入れるときは、分割図の範囲だけに合わせる（その全体図には写真の矢印と番号を出さないので、
+  // 分割図の外の写真に合わせると、何もない所まで広がってしまう）
+  const pts = withFrames && sheets.length ? [] : byNumber().filter(p => p.lat != null).map(p => [p.lat, p.lon]);
   if (withFrames) sheets.forEach((sh, i) => { const b = sheetPrintBounds(i); pts.push([b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()]); });
   if (!pts.length) return;
   // 下には縮尺・スケールバーと出典が出るので、下は広めにあける
@@ -7308,7 +7314,7 @@ function fitOverallForDocx(withFrames) {
 }
 // 全体図に写真と分割図の範囲を全部入れるのに要る縮尺（分母。紙のふちを少しあけて）
 function overallNeed() {
-  const pts = byNumber().filter(p => p.lat != null).map(p => [p.lat, p.lon]);
+  const pts = sheets.length ? [] : byNumber().filter(p => p.lat != null).map(p => [p.lat, p.lon]); // 分割図があるときは、分割図の範囲だけ
   sheets.forEach((sh, i) => { const b = sheetPrintBounds(i); pts.push([b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()]); });
   if (!pts.length) return 0;
   const size = map.getSize(), M = Math.min(60, size.x * 0.06, size.y * 0.06), MB = M + Math.min(50, size.y * 0.08);
@@ -7327,7 +7333,8 @@ function overallPageCenters(S) {
   const W = PAPER_W_M * S, H = PAPER_H_M * S, sx = W * 0.84, sy = H * 0.72;
   // 分割図の中にある写真は、その分割図といっしょに入るので数えない（同じ分割図のページが 2 枚にならないように）
   const boxes = sheets.map((sh, i) => sheetPrintBounds(i));
-  const objs = pts.filter(p => !boxes.some(b => b.contains([p.lat, p.lon]))).map(p => { const x = (p.lon - lon0) * kx, y = (p.lat - lat0) * ky; return { cx: x, cy: y, x0: x, x1: x, y0: y, y1: y }; });
+  // 分割図があるときは、全体図に写真を出さないので、分割図の範囲だけでページを決める
+  const objs = pts.filter(p => !boxes.length).map(p => { const x = (p.lon - lon0) * kx, y = (p.lat - lat0) * ky; return { cx: x, cy: y, x0: x, x1: x, y0: y, y1: y }; });
   boxes.forEach(b => {
     const x0 = (b.getWest() - lon0) * kx, x1 = (b.getEast() - lon0) * kx, y0 = (b.getSouth() - lat0) * ky, y1 = (b.getNorth() - lat0) * ky;
     objs.push({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, x0, x1, y0, y1 });
@@ -7353,6 +7360,25 @@ function overallPageCenters(S) {
   const keep = pages.filter((g, j) => !g.os.every(o => pages.some((h, k) => k !== j && !h.drop && inside(o, h))) || !(g.drop = true));
   return keep.map(g => [lat0 + g.cy / ky, lon0 + g.cx / kx]);
 }
+// ほかの写真から遠く離れた写真（GPS のずれや、事務所など別の場所で撮った写真）。写真を近いものどうしでつなぎ、
+// いちばん大きいかたまりから離れた小さなかたまり（全体の 1 割まで）の写真を、いちばん大きいかたまりまでの距離（m）と返す
+function strayPhotos() {
+  const pts = byNumber().filter(p => p.lat != null), n = pts.length;
+  if (n < 3) return [];
+  const lat0 = pts.reduce((a, p) => a + p.lat, 0) / n, kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110574;
+  const xy = pts.map(p => [p.lon * kx, p.lat * ky]), d = (i, j) => Math.hypot(xy[i][0] - xy[j][0], xy[i][1] - xy[j][1]);
+  const nn = xy.map((_, i) => { let m = Infinity; for (let j = 0; j < n; j++) if (j !== i) m = Math.min(m, d(i, j)); return m; });
+  const med = [...nn].sort((a, b) => a - b)[Math.floor(n / 2)], T = Math.max(1000, 20 * med);
+  const parent = pts.map((_, i) => i), root = i => parent[i] === i ? i : (parent[i] = root(parent[i]));
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (d(i, j) <= T) parent[root(i)] = root(j);
+  const comps = new Map();
+  for (let i = 0; i < n; i++) { const r = root(i); if (!comps.has(r)) comps.set(r, []); comps.get(r).push(i); }
+  const main = [...comps.values()].sort((a, b) => b.length - a.length)[0], small = Math.max(3, Math.floor(n * 0.1));
+  const out = [];
+  for (const c of comps.values()) if (c !== main && c.length <= small) for (const i of c) out.push({ p: pts[i], m: Math.min(...main.map(j => d(i, j))) });
+  return out;
+}
+const strayText = list => `No.${list.map(x => dispLabel(x.p)).join('、No.')} は、ほかの写真から約 ${(Math.max(...list.map(x => x.m)) / 1000).toFixed(1)} km 離れています。位置がまちがっていないか、② で確かめてください（まちがった位置の写真や、いらない写真は、位置を外すか「外す」にすると、全体図が見やすくなります）。`;
 // 平面図のページ（全体図と分割図）を作る
 let mapNote = ''; // 自動で分割図を作ったかどうかのお知らせ
 async function makeMapPages(progress, opts = {}) {
@@ -7444,11 +7470,16 @@ async function makeMapPages(progress, opts = {}) {
     ? `\n全体図は、自分で囲んだ範囲ごとに ${fitInfo.parts} 枚にしました（縮尺 ${fmtScale(+fitInfo.scale)}）。`
       + (fitInfo.missing.length ? `\nNo.${fitInfo.missing.join('、No.')} は、どの全体図の範囲にも入っていません。` : '')
     : fitInfo.parts
-    ? `\n写真が多くて全体図 1 枚には入りきらないので、全体図を縮尺 ${fmtScale(+fitInfo.scale)} で ${fitInfo.parts} 枚に分けました。`
+    ? `\n写真${fitInfo.frames ? 'と分割図' : ''}の範囲が広くて全体図 1 枚には入りきらないので、全体図を縮尺 ${fmtScale(+fitInfo.scale)} で ${fitInfo.parts} 枚に分けました。`
     : fitInfo.scale !== fitInfo.was
     ? `\nWord の全体図は、${what}が全部入る縮尺 ${fmtScale(+fitInfo.scale)} にしました${fitInfo.was === 'free' ? '' : `（画面の全体図は ${fmtScale(+fitInfo.was)} のまま）`}。`
     : fitInfo.moved ? `\nWord の全体図に${what}が全部入るように、表示を合わせました。` : '';
-  mapNote = overallNote + (!docxWithMap() || sheetList.length || $('docxAutoSheet').value !== 'auto' ? ''
+  // 遠く離れた写真と、描いた分割図のどれにも入らない写真（分割図があるときは、全体図に写真を出さないので、どの図にも出ない）
+  const stray = docxWithMap() ? strayPhotos() : [];
+  const outside = docxWithMap() && sheetList.length ? byNumber().filter(p => p.lat != null && !sheets.some((sh, i) => sheetPrintBounds(i).contains([p.lat, p.lon]))) : [];
+  const warnNote = (stray.length ? '\n' + strayText(stray) : '')
+    + (outside.length ? `\nNo.${outside.map(dispLabel).join('、No.')} は、どの分割図にも入っていないので、位置図には出ません（写真台帳には入ります）。` : '');
+  mapNote = overallNote + warnNote + (!docxWithMap() || sheetList.length || $('docxAutoSheet').value !== 'auto' ? ''
     : auto ? `\n全体図だけでは見にくいので、分割図を自動で ${auto.rects.length} 枚作って、全体図のあとに入れました（縮尺 ${fmtScale(auto.S)}）。`
     : '\n分割しなくてもすむ（写真が少ない・範囲が狭い）ので、分割図は入れずに全体図だけ入れました。');
   return pages;
