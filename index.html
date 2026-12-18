@@ -411,6 +411,83 @@ if (typeof exports === 'object' && typeof module === 'object') {
     border: 1px solid var(--accent); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 14px; }
   .renum-text { flex: 1; min-width: 240px; }
 
+  /* ⓪ 写真をえらぶ */
+  .sg-ctrl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+  .sg-seg { display: inline-flex; }
+  .sg-seg button { border-radius: 0; margin-left: -1px; padding: 5px 14px; }
+  .sg-seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .sg-seg button:last-child { border-radius: 0 6px 6px 0; }
+  .sg-seg button.on, #sgApplyTarget.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 700; }
+  #sgTarget { width: 6em; margin: 0; display: inline-block; padding: 5px 8px; }
+  .sg-group { border-top: 1px solid var(--line); padding: 12px 0 14px; }
+  .sg-group h3 { font-size: 15px; margin: 0 0 8px; font-weight: normal; color: var(--muted); }
+  .sg-group h3 b { color: var(--text); font-size: 16px; }
+  .sg-thumbs { display: flex; flex-wrap: wrap; gap: 10px; }
+  .sg-ph { position: relative; margin: 0; padding: 3px; border-radius: 9px; cursor: pointer; border: 3px solid var(--line);
+    background: var(--bg); max-width: 100%; display: inline-flex; flex-direction: column; }
+  .sg-ph img { display: block; height: 150px; max-width: 100%; object-fit: contain; border-radius: 5px; }
+  .sg-ph:not(.keep) img { opacity: .5; }
+  .sg-ph.keep { border-color: #15803d; background: rgba(21, 128, 61, .1); }
+  .sg-ph .sg-mark { position: absolute; left: 8px; top: 8px; padding: 1px 9px 1px 7px; border-radius: 12px; font-size: 13px; font-weight: 700; background: rgba(0, 0, 0, .6); color: #fff; }
+  .sg-ph.keep .sg-mark { background: #15803d; }
+  .sg-ph .sg-best { position: absolute; left: 8px; bottom: 32px; padding: 1px 8px; border-radius: 12px; font-size: 12px; font-weight: 700; background: #b45309; color: #fff; }
+  .sg-ph figcaption { width: 0; min-width: 100%; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: 4px; padding: 3px 2px 0; }
+  .sg-ph figcaption span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .sg-ph .sg-zoom { padding: 0 6px; font-size: 13px; line-height: 1.5; flex: none; }
+  .sg-ph .sg-noimg { height: 150px; width: 112px; border-radius: 5px; background: var(--line); color: var(--muted); display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; }
+  .sg-ph.flash { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .sg-dirc { flex: none; font-style: normal; font-weight: 700; width: 16px; text-align: center; }
+  .sg-dirc i { display: inline-block; font-style: normal; }
+  .sg-gmap { padding: 0 8px; font-size: 13px; margin-left: 4px; }
+  .sg-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .sg-mapcol { order: -1; }
+  #sgMap { height: 340px; border-radius: 8px; border: 1px solid var(--line); }
+  .sg-mapnote { margin: 6px 0 0; }
+  .sg-mapnote i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; }
+  @media (min-width: 1000px) {
+    .sg-cols.withmap { grid-template-columns: minmax(0, 1fr) minmax(340px, 40%); }
+    .sg-mapcol { order: 0; position: sticky; top: 10px; align-self: start; }
+    #sgMap { height: calc(100vh - 170px); }
+  }
+  .sg-apply { position: sticky; bottom: 0; z-index: 500; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
+    background: var(--panel); border-top: 1px solid var(--line); margin: 8px -16px -16px; padding: 12px 16px; border-radius: 0 0 10px 10px; }
+  .sg-apply #sgCount b { font-size: 20px; color: var(--ok); }
+  .sg-pmk svg { overflow: visible; pointer-events: none; }
+  .leaflet-marker-icon.sg-pmk.leaflet-interactive { pointer-events: none; }
+  .sg-pmk svg * { pointer-events: none; }
+  .sg-pmk svg .hit { pointer-events: all; cursor: pointer; }
+  .sg-pop { text-align: center; }
+  .sg-pop img { display: block; height: 150px; max-width: 220px; object-fit: contain; margin: 0 auto 4px; border-radius: 4px; cursor: pointer; }
+  .sg-pop .pn { font-weight: 700; word-break: break-all; }
+  .sg-pop .pb { display: flex; gap: 6px; justify-content: center; margin-top: 6px; }
+  .sg-pop button { font-size: 13px; padding: 3px 10px; background: #fff; color: #111; border-color: #ccc; }
+  .sg-pop button.pk.on { background: #15803d; border-color: #15803d; color: #fff; font-weight: 700; }
+  .sg-pop.multi .pt { font-weight: 700; margin-bottom: 6px; }
+  .sg-pgrid { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  .sg-pc { width: 110px; border: 3px solid #ccc; border-radius: 7px; padding: 2px; background: #f6f6f4; }
+  .sg-pc.keep { border-color: #15803d; background: #e3f4e3; }
+  .sg-pc:not(.keep) img { opacity: .55; }
+  .sg-pop .sg-pc img { height: 100px; max-width: 100%; margin: 0 auto 2px; }
+  .sg-pc .pn { font-size: 11px; font-weight: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sg-pc .pb { margin-top: 2px; gap: 4px; }
+  .sg-pop .sg-pc button { padding: 1px 6px; font-size: 12px; }
+  #sgViewer { position: fixed; inset: 0; z-index: 3000; background: rgba(12, 12, 12, .96); color: #fff; display: flex; flex-direction: column; }
+  #sgViewer.hidden { display: none !important; }
+  #sgViewer button { background: #2b2b2a; border-color: #555; color: #fff; }
+  #sgViewer button.primary { background: #15803d; border-color: #15803d; }
+  #sgViewer button.primary.off { background: #2b2b2a; border-color: #777; }
+  .sgv-top { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
+  .sgv-top span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sgv-img { flex: 1; min-height: 0; display: flex; align-items: center; gap: 8px; padding: 0 8px; }
+  .sgv-img img { flex: 1; min-width: 0; height: 100%; object-fit: contain; }
+  .sgv-nav { font-size: 28px; padding: 4px 12px; flex: none; }
+  .sgv-bottom { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 10px 16px; flex-wrap: wrap; }
+  .sgv-bottom .muted { color: #aaa; }
+  .sgv-strip { display: flex; gap: 6px; padding: 0 16px 14px; overflow-x: auto; justify-content: safe center; }
+  .sgv-strip img { height: 64px; border-radius: 4px; border: 3px solid transparent; cursor: pointer; opacity: .45; }
+  .sgv-strip img.keep { opacity: 1; }
+  .sgv-strip img.now { border-color: #fff; }
+
   @media (max-width: 860px) {
     .map-layout { grid-template-columns: 1fr; }
     #mapList { max-height: none; }
@@ -421,6 +498,12 @@ if (typeof exports === 'object' && typeof module === 'object') {
 </style>
 </head>
 <body>
+<div id="sgViewer" class="hidden">
+  <div class="sgv-top"><span id="sgvTitle"></span><button type="button" id="sgvClose">× とじる</button></div>
+  <div class="sgv-img"><button type="button" class="sgv-nav" id="sgvPrev">‹</button><img id="sgvImg" alt=""><button type="button" class="sgv-nav" id="sgvNext">›</button></div>
+  <div class="sgv-bottom"><button type="button" class="primary" id="sgvKeep"></button><span class="muted">← → で となりの写真　スペースで ✓</span></div>
+  <div class="sgv-strip" id="sgvStrip"></div>
+</div>
 <main>
   <div class="top">
     <h1>現地調査写真整理ツール <span id="toolVer" class="sub"></span></h1>
@@ -451,10 +534,30 @@ if (typeof exports === 'object' && typeof module === 'object') {
   <div id="envWarn" class="env-box hidden"></div>
 
   <nav class="tabs">
+    <button data-tab="select" title="同じような写真から、よく撮れた 1 枚をのこします（使わなければ飛ばしてかまいません）">⓪ 写真をえらぶ</button>
     <button data-tab="rename" class="on">① 名前を変える</button>
     <button data-tab="map">② 写真位置図</button>
     <button data-tab="ledger">③ 写真台帳</button>
   </nav>
+
+  <!-- ⓪ 写真をえらぶ（同じような写真から、よく撮れた 1 枚をのこす） -->
+  <section class="tab off" id="tab-select">
+    <div class="panel">
+      <p class="note"><b>たとえば：</b>同じ場所を何枚も撮った写真から、いちばんよく撮れた 1 枚だけをのこします。使わなければ、このタブは飛ばしてかまいません。</p>
+      <div class="row-btns"><button class="primary" id="sgRun">似ている写真をさがす</button><span id="sgProg" class="muted"></span></div>
+      <div id="sgMsg" class="msg"></div>
+    </div>
+    <div class="panel hidden" id="sgBody">
+      <p class="note">似ている写真を組にして、いちばんくっきり写っている 1 枚に <b>✓ のこす</b> を付けました。そのほかの写真も下に全部並べてあります。写真を押すと ✓ が付く／はずれます。🔍 で大きく見られます。</p>
+      <div class="sg-ctrl"><span>組の作り方：</span><span class="sg-seg" id="sgLevels"><button type="button" data-k="0">きびしめ</button><button type="button" data-k="1">ふつう</button><button type="button" data-k="2">ゆるめ</button></span>
+        <span class="note" style="margin:0">ちがう写真まで組になるときは「きびしめ」、同じ写真が別の組に分かれるときは「ゆるめ」</span></div>
+      <div class="sg-ctrl"><span>のこす枚数を決める：</span><input type="number" id="sgTarget" min="1" step="1" inputmode="numeric" placeholder="150"> 枚くらいに
+        <button type="button" id="sgApplyTarget">しぼる</button><span class="note" style="margin:0">似ている写真から順に組にまとめて、のこす写真をこの枚数にします</span></div>
+      <div class="sg-cols" id="sgCols"><div id="sgGroups"></div><div class="sg-mapcol hidden" id="sgMapCol"><div id="sgMap"></div><p class="note sg-mapnote" id="sgMapNote"></p></div></div>
+      <div class="sg-apply"><span id="sgCount"></span><button class="primary" id="sgApply">えらばなかった写真を外す</button>
+        <span class="note" style="margin:0">外した写真は、位置図にも写真台帳にも出なくなります。写真のファイルはそのままで、上の「外した写真を戻す」でいつでも戻せます。</span></div>
+    </div>
+  </section>
 
   <!-- ① 名前を変える -->
   <section class="tab" id="tab-rename">
@@ -732,7 +835,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.61.0';
+const TOOL_VERSION = '1.62.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -894,6 +997,7 @@ function parseTiff(v, t) {
     const ex = tags(u32(ifd0[0x8769] + 8));
     const m = ex[0x9003] && ascii(ex[0x9003]).match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})/);
     if (m) out.date = new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+    try { if (ex[0xA405] && u16(ex[0xA405] + 8)) out.mm = u16(ex[0xA405] + 8); } catch (e) { /* ズームなし */ } // 35mm 判に直した焦点距離
   }
   if (ifd0[0x8825]) {
     const g = tags(u32(ifd0[0x8825] + 8));
@@ -902,7 +1006,7 @@ function parseTiff(v, t) {
       let lat = dms(g[2]), lon = dms(g[4]);
       if (g[1] && ascii(g[1]) === 'S') lat = -lat;
       if (g[3] && ascii(g[3]) === 'W') lon = -lon;
-      if (lat || lon) out.gps = { lat, lon, dir: g[17] ? rat(g[17]) : null };
+      if (lat || lon) out.gps = { lat, lon, dir: g[17] ? rat(g[17]) : null, err: g[31] ? rat(g[31]) : null };
     }
   }
   return out;
@@ -958,7 +1062,7 @@ async function loadFolder(handle, opts = {}) {
         const st = saved[entry.name] || {};
         const p = {
           handle: entry, name: entry.name, ext: extOf(entry.name),
-          date: ex.date || null, mtime: file.lastModified, gps: ex.gps || null,
+          date: ex.date || null, mtime: file.lastModified, gps: ex.gps || null, mm: ex.mm || null,
           lat: st.lat ?? ex.gps?.lat ?? null, lon: st.lon ?? ex.gps?.lon ?? null,
           dir: st.dir ?? ex.gps?.dir ?? 0, label: st.label ?? null, alen: null,
           use: st.use ?? ((st.inMap ?? true) && (st.inLedger ?? true)), desc: st.desc ?? '', seq: st.seq ?? null,
@@ -990,6 +1094,7 @@ async function loadFolder(handle, opts = {}) {
   renderRename();
   applyMapState();
   renderMapAll();
+  if (window.sgOnShow) sgOnShow();
   renderLedger();
   if (applyGisData(gisData)) await saveGis();
   await restoreBg(bgHandle);
@@ -1206,6 +1311,7 @@ function photosChanged() {
   renderRenumberNotice();
   updateRemovedUi();
   scheduleSave();
+  if (window.sgOnShow) sgOnShow(); // ⓪ でさがした結果は、写真が変わったら使えない
 }
 function removePhoto(p) {
   if (!p || !photos.includes(p)) return;
@@ -7573,12 +7679,573 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('mapPre
 $('mpMake').onclick = () => { closeMapPreview(); document.querySelector('[data-tab=ledger]').click(); $('makeDocx').click(); };
 
 /* ===== 画面の切り替えと起動 ===== */
+/* ===== ⓪ 写真をえらぶ：似ている写真を組にして、いちばんくっきりした 1 枚をのこす（写真厳選ツールと同じしくみ） ===== */
+(() => {
+  const LEVELS = [0.75, 0.67, 0.6];    // きびしめ・ふつう・ゆるめ：この数より似ていれば同じ組
+  const ROUGH = 0.5;                   // 大まかなふるい分け（これより下はくわしく調べない）
+  const MISSING = 0.4;                 // くわしく調べなかった 2 枚の似ている度合い（組の中の平均を出すとき）
+  // 撮った場所と向き：離れている（20 m か、記録された誤差の合計の大きいほう。60 m まで）か、向きが 45° より ちがえば別の組。
+  // 近くて向きが 20° 以内なら、撮り直しで人や車が動いても組になるように、似ている度合いに 0.1 足す
+  const NEAR_M = 20, NEAR_MAX_M = 60, OTHER_DEG = 45, SAME_DEG = 20, SAME_BONUS = 0.1;
+  // のこす枚数を決めたとき：くわしく調べなかった 2 枚は大まかな数から 0.2 引き、別の場所・向きの 2 枚は 0.3 引く
+  const ROUGH_DOWN = 0.2, OTHER_DOWN = 0.3;
+
+  let items = [];    // { p（写真）, aspect, sharp, f, bad, keep, mine, g, best }。撮った順
+  let pairs = [];    // { i, j, s }：似ている度合いが LEVELS の最小より上の 2 枚
+  let simAll = null; // すべての 2 枚の似ている度合い（i < j の三角の表）
+  let groups = [], others = [];
+  let level = 1, target = 0, busy = false;
+  const cache = new WeakMap(); // 写真 → 調べた結果（もう一度さがすときに使う）
+
+  // 撮った場所と向き（② で直した場所・向きを使う。向きは、記録があるか、② で直したときだけ）
+  const latOf = p => p.lat, lonOf = p => p.lon;
+  const dirOf = p => p.lat == null ? null : (p.gps && p.gps.dir != null) || p.dir ? norm360(p.dir) : null;
+  const errOf = p => (p.gps && p.gps.err) || 0;
+
+  /* ----- 写真を 1 枚ずつ調べる ----- */
+  async function analyze(p) {
+    const c0 = cache.get(p);
+    if (c0 && c0.sig === p.sig) return c0;
+    let r = { sig: p.sig, bad: true };
+    if (canShow(p.ext)) {
+      try {
+        const src = await createImageBitmap(await viewableBlob(p));
+        const W = src.width, H = src.height;
+        // くっきり度は 1024 の大きさで、組を作る目じるしは 400 の大きさで作る
+        const c1 = canvasOf(W, H, 1024), x1 = c1.getContext('2d', { willReadFrequently: true });
+        x1.imageSmoothingQuality = 'high';
+        x1.drawImage(src, 0, 0, c1.width, c1.height);
+        src.close();
+        const sharp = sharpness(gray(x1.getImageData(0, 0, c1.width, c1.height).data), c1.width, c1.height);
+        const c2 = canvasOf(c1.width, c1.height, 400), x2 = c2.getContext('2d', { willReadFrequently: true });
+        x2.imageSmoothingQuality = 'high';
+        x2.drawImage(c1, 0, 0, c2.width, c2.height);
+        r = { sig: p.sig, aspect: W / H, sharp, f: features(gray(x2.getImageData(0, 0, c2.width, c2.height).data), c2.width, c2.height) };
+      } catch (e) { /* 読めない写真は「そのほかの写真」に並べる */ }
+    }
+    cache.set(p, r);
+    return r;
+  }
+  function canvasOf(W, H, max) {
+    const s = Math.min(1, max / Math.max(W, H)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(W * s)); c.height = Math.max(1, Math.round(H * s));
+    return c;
+  }
+  function gray(d) {
+    const g = new Float32Array(d.length / 4);
+    for (let i = 0, k = 0; i < g.length; i++, k += 4) g[i] = 0.299 * d[k] + 0.587 * d[k + 1] + 0.114 * d[k + 2];
+    return g;
+  }
+  // くっきり度：となりとの明るさの差の大きさ（写真全体の明るさの散らばりで割って、明るさのちがいを消す）
+  function sharpness(g, w, h) {
+    let lap = 0, s = 0, s2 = 0;
+    for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) lap += Math.abs(4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]);
+    for (let i = 0; i < g.length; i++) { s += g[i]; s2 += g[i] * g[i]; }
+    const n = g.length, sd = Math.sqrt(Math.max(0, s2 / n - (s / n) ** 2));
+    return lap / Math.max(1, (w - 2) * (h - 2)) / (sd + 1);
+  }
+  // 組を作る目じるし：32×32 に縮めた「明るさ」と「形（明るさの変わり目）」。ズームのちがいに合わせて、真ん中を 89%・80% に切りぬいたものも
+  const VIEWS = [1, 0.89, 0.8];
+  function features(g, w, h) {
+    return VIEWS.map(s => {
+      const N = 32, sum = new Float32Array(N * N), cnt = new Float32Array(N * N);
+      const bw = w * s, bh = h * s, x0 = (w - bw) / 2, y0 = (h - bh) / 2;
+      const col = new Int16Array(w), row = new Int16Array(h);
+      for (let x = 0; x < w; x++) col[x] = Math.floor((x + 0.5 - x0) / bw * N);
+      for (let y = 0; y < h; y++) row[y] = Math.floor((y + 0.5 - y0) / bh * N);
+      for (let y = 0; y < h; y++) {
+        const r = row[y];
+        if (r < 0 || r >= N) continue;
+        for (let x = 0; x < w; x++) { const c = col[x]; if (c < 0 || c >= N) continue; sum[r * N + c] += g[y * w + x]; cnt[r * N + c]++; }
+      }
+      const lum = new Float32Array(N * N);
+      for (let i = 0; i < lum.length; i++) lum[i] = sum[i] / Math.max(1, cnt[i]);
+      const edge = new Float32Array(N * N);
+      for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) { const i = y * N + x; edge[i] = Math.hypot(lum[i + 1] - lum[i - 1], lum[i + N] - lum[i - N]); }
+      return { 32: [lum, edge], 16: [shrink(lum, N, 2), shrink(edge, N, 2)], 8: [shrink(lum, N, 4), shrink(edge, N, 4)] };
+    });
+  }
+  function shrink(a, N, k) {
+    const n = N / k, out = new Float32Array(n * n);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) out[((y / k) | 0) * n + ((x / k) | 0)] += a[y * N + x] / (k * k);
+    return out;
+  }
+  // 2 枚の似ている度合い（-1〜1）。B を (dx, dy) ずらして、重なる所の明るさと形の相関の平均
+  function sim(A, B, n, dx, dy) {
+    const x0 = Math.max(0, dx), x1 = n + Math.min(0, dx), y0 = Math.max(0, dy), y1 = n + Math.min(0, dy);
+    const m = (x1 - x0) * (y1 - y0);
+    let r = 0;
+    for (let c = 0; c < 2; c++) {
+      const a = A[c], b = B[c];
+      let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0, ia = y * n + x0, ib = (y - dy) * n + x0 - dx; x < x1; x++, ia++, ib++) {
+        const va = a[ia], vb = b[ib];
+        sa += va; sb += vb; saa += va * va; sbb += vb * vb; sab += va * vb;
+      }
+      const va = saa - sa * sa / m, vb = sbb - sb * sb / m;
+      r += va > 1e-6 && vb > 1e-6 ? (sab - sa * sb / m) / Math.sqrt(va * vb) : 0;
+    }
+    return r / 2;
+  }
+  function search(A, B, n, cx, cy, R) {
+    let best = { v: -2, dx: 0, dy: 0 };
+    for (let dy = cy - R; dy <= cy + R; dy++) for (let dx = cx - R; dx <= cx + R; dx++) { const v = sim(A, B, n, dx, dy); if (v > best.v) best = { v, dx, dy }; }
+    return best;
+  }
+  const ROUGH_PAIRS = [[0, 0], [2, 0], [0, 2]], FULL_PAIRS = [[0, 0], [1, 0], [2, 0], [0, 1], [0, 2]];
+  function rough(a, b) {
+    let v = -2;
+    for (const [i, j] of ROUGH_PAIRS) v = Math.max(v, search(a.f[i][8], b.f[j][8], 8, 0, 0, 1).v);
+    return v;
+  }
+  function detail(a, b) {
+    // 16×16 で ずれ と ズーム の当たりをつけ、よかった 2 つを 32×32 で確かめる
+    const c = FULL_PAIRS.map(([i, j]) => ({ i, j, ...search(a.f[i][16], b.f[j][16], 16, 0, 0, 2) })).sort((p, q) => q.v - p.v);
+    let v = -2;
+    for (const t of c.slice(0, 2)) v = Math.max(v, search(a.f[t.i][32], b.f[t.j][32], 32, 2 * t.dx, 2 * t.dy, 1).v);
+    return v;
+  }
+  // 撮った場所と向きでくらべる：'other'＝別の場所か別の向き、'same'＝同じ場所で同じ向き、null＝わからない
+  function place(a, b) {
+    const A = a.p, B = b.p;
+    if (latOf(A) == null || latOf(B) == null) return null;
+    const dy = (latOf(B) - latOf(A)) * 111320, dx = (lonOf(B) - lonOf(A)) * 111320 * Math.cos(latOf(A) * Math.PI / 180);
+    if (Math.hypot(dx, dy) > Math.min(NEAR_MAX_M, Math.max(NEAR_M, errOf(A) + errOf(B)))) return 'other';
+    const da = dirOf(A), db = dirOf(B);
+    if (da == null || db == null) return null;
+    const deg = Math.abs((((da - db) % 360) + 540) % 360 - 180);
+    return deg > OTHER_DEG ? 'other' : deg <= SAME_DEG ? 'same' : null;
+  }
+  const triIndex = (i, j, n) => i * n - i * (i + 1) / 2 + (j - i - 1); // i < j
+  async function findPairs(onProgress) {
+    const n = items.length, total = n * (n - 1) / 2;
+    simAll = new Float32Array(total).fill(-1);
+    pairs = [];
+    let done = 0, t = performance.now();
+    for (let i = 0; i < n; i++) {
+      const a = items[i];
+      if (!a.bad) for (let j = i + 1; j < n; j++) {
+        const b = items[j];
+        if (b.bad || Math.abs(Math.log(a.aspect / b.aspect)) > 0.15) continue; // 縦長と横長は別（-1 のまま）
+        const where = place(a, b), bonus = where === 'same' ? SAME_BONUS : 0, r = rough(a, b);
+        const s = (r >= ROUGH - bonus ? detail(a, b) : r - ROUGH_DOWN) + bonus;
+        simAll[triIndex(i, j, n)] = where === 'other' ? s - OTHER_DOWN : s;
+        if (where !== 'other' && s >= LEVELS[LEVELS.length - 1]) pairs.push({ i, j, s });
+      }
+      done += n - 1 - i;
+      if (performance.now() - t > 40) { onProgress(total ? done / total : 1); await new Promise(r => setTimeout(r)); t = performance.now(); }
+    }
+  }
+
+  /* ----- さがす ----- */
+  $('sgRun').onclick = async () => {
+    if (busy) return;
+    if (!photos.length) return showMsg('sgMsg', '先に、上の「フォルダを選ぶ」か「写真を選ぶ」で写真を読み込んでください。', 'warn');
+    busy = true; $('sgRun').disabled = true;
+    showMsg('sgMsg', '');
+    try {
+      const list = [...photos].sort((a, b) => (a.date ? a.date.getTime() : Infinity) - (b.date ? b.date.getTime() : Infinity) || nameCmp(a, b));
+      let done = 0;
+      const prog = t => { $('sgProg').textContent = t; };
+      prog(`写真を調べています… 0 / ${list.length} 枚`);
+      const res = new Array(list.length);
+      let next = 0;
+      const n = list.some(p => isHeic(p.ext)) ? 1 : 3;
+      await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => {
+        while (next < list.length) { const k = next++; res[k] = await analyze(list[k]); prog(`写真を調べています… ${++done} / ${list.length} 枚`); }
+      }));
+      items = list.map((p, k) => ({ p, ...res[k], keep: true, mine: undefined, g: -1, best: false }));
+      await findPairs(r => prog(`似ている写真をさがしています… ${Math.round(r * 100)}%`));
+      prog('');
+      target = 0;
+      regroup();
+      $('sgBody').classList.remove('hidden');
+      buildMap();
+      const bad = items.filter(it => it.bad).length, geo = items.filter(it => !it.bad && latOf(it.p) != null).length;
+      showMsg('sgMsg', `写真 ${items.length} 枚を調べました。` + (geo ? `${geo === items.length - bad ? 'どれも' : `${geo} 枚は`}撮った場所・向きもくらべました。` : '')
+        + (bad ? `（${bad} 枚は中を見られない形式なので、「そのほかの写真」に並べました）` : ''), 'ok');
+    } catch (e) {
+      console.error(e);
+      $('sgProg').textContent = '';
+      showMsg('sgMsg', 'うまく調べられませんでした：' + (e && e.message || e), 'err');
+    } finally { busy = false; $('sgRun').disabled = false; }
+  };
+  // 写真が読み込み直されたり外されたりしたら、さがした結果は使えないので、もう一度さがしてもらう
+  window.sgOnShow = () => {
+    if (!items.length) return;
+    if (items.length === photos.length && items.every(it => photos.includes(it.p))) { if (smap) setTimeout(() => smap.invalidateSize()); return; }
+    sgReset('写真が変わったので、もう一度「似ている写真をさがす」を押してください。');
+  };
+  function sgReset(text) {
+    items = []; pairs = []; simAll = null; groups = []; others = [];
+    clearMap();
+    $('sgGroups').innerHTML = '';
+    $('sgBody').classList.add('hidden');
+    showMsg('sgMsg', text || '', text ? 'warn' : '');
+  }
+
+  /* ----- 組を作る ----- */
+  function regroup() {
+    groups = target ? clusterTo(target) : groupByLevel();
+    groups.sort((a, b) => a[0] - b[0]);
+    for (const it of items) { it.g = -1; it.best = false; }
+    groups.forEach((g, gi) => {
+      let best = g[0];
+      for (const i of g) if (items[i].sharp > items[best].sharp) best = i;
+      items[best].best = true;
+      for (const i of g) { const it = items[i]; it.g = gi; it.keep = it.mine ?? it.best; }
+    });
+    others = items.map((_, i) => i).filter(i => items[i].g < 0);
+    for (const i of others) items[i].keep = items[i].mine ?? true;
+    render();
+  }
+  // 「組の作り方」：似ている度合いが基準より上の 2 枚をつなぎ、組の中の平均で分け直す
+  function groupByLevel() {
+    const T = LEVELS[level], n = items.length, parent = items.map((_, i) => i);
+    const root = i => parent[i] === i ? i : (parent[i] = root(parent[i]));
+    for (const p of pairs) if (p.s >= T) parent[root(p.i)] = root(p.j);
+    const comps = new Map();
+    for (let i = 0; i < n; i++) { const r = root(i); if (!comps.has(r)) comps.set(r, []); comps.get(r).push(i); }
+    const s = new Map();
+    for (const p of pairs) s.set(p.i * n + p.j, p.s);
+    const simOf = (i, j) => s.get(Math.min(i, j) * n + Math.max(i, j)) ?? (place(items[i], items[j]) === 'other' ? 0 : MISSING);
+    const out = [];
+    for (const members of comps.values()) {
+      if (members.length < 2) continue;
+      const cl = members.map(i => [i]);
+      for (;;) {
+        let best = null;
+        for (let x = 0; x < cl.length; x++) for (let y = x + 1; y < cl.length; y++) {
+          let sum = 0;
+          for (const i of cl[x]) for (const j of cl[y]) sum += simOf(i, j);
+          const avg = sum / (cl[x].length * cl[y].length);
+          if (!best || avg > best.avg) best = { x, y, avg };
+        }
+        if (!best || best.avg < T - 0.07) break;
+        cl[best.x] = cl[best.x].concat(cl[best.y]);
+        cl.splice(best.y, 1);
+      }
+      for (const c of cl) if (c.length > 1) out.push(c.sort((a, b) => a - b));
+    }
+    return out;
+  }
+  // 「のこす枚数」：いちばん似ている 2 つ（写真か組）を順にまとめ、組の数が K になったら止める（組どうしは中の写真どうしの平均）
+  function clusterTo(K) {
+    const N = items.length, ids = items.map((_, i) => i).filter(i => !items[i].bad), n = ids.length;
+    K = Math.max(1, K - (N - n)); // 読めない写真はのこす写真に数える
+    if (K >= n) return [];
+    const S = new Float32Array(n * n);
+    for (let x = 0; x < n; x++) for (let y = x + 1; y < n; y++) S[x * n + y] = S[y * n + x] = simAll[triIndex(ids[x], ids[y], N)];
+    const size = new Float32Array(n).fill(1), alive = new Uint8Array(n).fill(1), members = ids.map(i => [i]);
+    const best = new Int32Array(n), bestV = new Float32Array(n);
+    const rowBest = r => { let b = -1, v = -Infinity; for (let c = 0, o = r * n; c < n; c++) if (c !== r && alive[c] && S[o + c] > v) { v = S[o + c]; b = c; } best[r] = b; bestV[r] = v; };
+    for (let r = 0; r < n; r++) rowBest(r);
+    for (let count = n; count > K; count--) {
+      let a = -1;
+      for (let r = 0; r < n; r++) if (alive[r] && (a < 0 || bestV[r] > bestV[a])) a = r;
+      const b = best[a], sa = size[a], sb = size[b];
+      alive[b] = 0;
+      for (let c = 0; c < n; c++) { if (!alive[c] || c === a) continue; S[a * n + c] = S[c * n + a] = (sa * S[a * n + c] + sb * S[b * n + c]) / (sa + sb); }
+      size[a] = sa + sb;
+      members[a] = members[a].concat(members[b]);
+      members[b] = null;
+      for (let r = 0; r < n; r++) {
+        if (!alive[r]) continue;
+        if (r === a || best[r] === a || best[r] === b) rowBest(r);
+        else if (S[r * n + a] > bestV[r]) { best[r] = a; bestV[r] = S[r * n + a]; }
+      }
+    }
+    return members.filter(m => m && m.length > 1).map(m => m.sort((x, y) => x - y));
+  }
+  $('sgLevels').onclick = e => {
+    const b = e.target.closest('button');
+    if (!b || busy || !items.length) return;
+    level = +b.dataset.k; target = 0;
+    regroup();
+  };
+  $('sgApplyTarget').onclick = () => {
+    const k = Math.round(+$('sgTarget').value);
+    if (busy || !items.length) return;
+    if (!(k >= 1)) { $('sgTarget').focus(); return; }
+    target = k;
+    try { localStorage.setItem('sgTarget', String(k)); } catch (e) { /* 覚えられなくてもよい */ }
+    for (const it of items) it.mine = undefined; // 枚数ぴったりにするため、自分でえらんだ ✓ は消す
+    regroup();
+  };
+  $('sgTarget').addEventListener('keydown', e => { if (e.key === 'Enter') $('sgApplyTarget').click(); });
+  try { const v = localStorage.getItem('sgTarget'); if (v) $('sgTarget').value = v; } catch (e) { /* なし */ }
+
+  /* ----- 画面 ----- */
+  const two = n => String(n).padStart(2, '0');
+  const hm = d => `${d.getHours()}:${two(d.getMinutes())}`;
+  const md = d => `${d.getMonth() + 1}/${d.getDate()} ${hm(d)}`;
+  const DIR8 = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
+  const dirText = p => dirOf(p) == null ? '' : `向き ${DIR8[Math.round(dirOf(p) / 45) % 8]}（${Math.round(dirOf(p))}°）`;
+  function render() {
+    for (const b of $('sgLevels').children) b.classList.toggle('on', !target && +b.dataset.k === level);
+    $('sgApplyTarget').classList.toggle('on', !!target);
+    const inGroups = groups.reduce((s, g) => s + g.length, 0);
+    $('sgGroups').innerHTML = (target
+      ? (groups.length ? `<p class="msg ok">のこす写真が ${target} 枚になるように、似ている写真から順に ${groups.length} 組（${inGroups} 枚）にまとめました。</p>`
+        : `<p class="msg">写真は全部で ${items.length} 枚なので、まとめなくても ${target} 枚以内です。</p>`)
+      : groups.length ? `<p class="msg ok">似ている写真が ${groups.length} 組（${inGroups} 枚）見つかりました。</p>`
+        : '<p class="msg">似ている写真は見つかりませんでした。「ゆるめ」にすると見つかるかもしれません。</p>')
+      + groups.map((g, gi) => {
+        const ds = g.map(i => items[i].p.date).filter(Boolean);
+        let when = '';
+        if (ds.length) { const a = ds[0], b = ds[ds.length - 1], same = a.toDateString() === b.toDateString(); when = md(a) + (same && hm(a) === hm(b) ? '' : '〜' + (same ? hm(b) : md(b))); }
+        return `<div class="sg-group" data-g="${gi}"><h3><b>${gi + 1} 組目</b>　${g.length} 枚 <span class="gk"></span>　<span class="muted">${esc(when)}</span>${mapBtn(g)}</h3>`
+          + `<div class="sg-thumbs">${g.map(photoHtml).join('')}</div></div>`;
+      }).join('')
+      + (others.length ? `<div class="sg-group" data-g="o"><h3><b>そのほかの写真</b>　${others.length} 枚 <span class="gk"></span>　<span class="muted">いらない写真は押して ✓ をはずしてください</span>${mapBtn(others)}</h3>`
+        + `<div class="sg-thumbs">${others.map(photoHtml).join('')}</div></div>` : '');
+    updateCounts();
+  }
+  function photoHtml(i) {
+    const it = items[i], p = it.p, d = dirOf(p);
+    return `<figure class="sg-ph" data-i="${i}" title="${esc(p.name)}">`
+      + (p.thumb && !it.bad ? `<img src="${p.thumb}" alt="" loading="lazy" style="aspect-ratio: ${it.aspect}">` : '<div class="sg-noimg">中を見られない<br>形式の写真</div>')
+      + `<span class="sg-mark"></span>${it.best ? '<span class="sg-best">おすすめ</span>' : ''}`
+      + `<figcaption><span>${esc(p.name)}</span>`
+      + (d != null ? `<em class="sg-dirc" title="撮った${dirText(p)}"><i style="transform: rotate(${Math.round(d)}deg)">↑</i></em>` : '')
+      + (p.thumb && !it.bad ? '<button type="button" class="sg-zoom small" title="大きく見る">🔍</button>' : '') + '</figcaption></figure>';
+  }
+  function updateCounts() {
+    for (const el of $('sgGroups').querySelectorAll('.sg-ph')) {
+      const it = items[+el.dataset.i];
+      el.classList.toggle('keep', it.keep);
+      el.querySelector('.sg-mark').textContent = it.keep ? '✓ のこす' : 'はずす';
+    }
+    for (const el of $('sgGroups').querySelectorAll('.sg-group')) {
+      const g = el.dataset.g === 'o' ? others : groups[+el.dataset.g];
+      el.querySelector('.gk').textContent = `→ ${g.filter(i => items[i].keep).length} 枚のこす`;
+    }
+    const keep = items.filter(it => it.keep).length, drop = items.length - keep;
+    $('sgCount').innerHTML = `のこす写真 <b>${keep}</b> 枚（はずす写真 ${drop} 枚）`;
+    $('sgApply').textContent = drop ? `えらばなかった ${drop} 枚を外す` : 'えらばなかった写真を外す';
+    $('sgApply').disabled = !drop || !keep;
+    refreshMarks();
+  }
+  function toggle(i) { const it = items[i]; it.keep = !it.keep; it.mine = it.keep; updateCounts(); }
+  $('sgGroups').onclick = e => {
+    const gm = e.target.closest('.sg-gmap');
+    if (gm) { const el = gm.closest('.sg-group'); focusOn(el.dataset.g === 'o' ? others : groups[+el.dataset.g]); return; }
+    const f = e.target.closest('.sg-ph');
+    if (!f) return;
+    const i = +f.dataset.i;
+    if (e.target.closest('.sg-zoom')) openSgViewer(i); else toggle(i);
+  };
+
+  /* ----- えらばなかった写真を外す ----- */
+  $('sgApply').onclick = () => {
+    const drop = items.filter(it => !it.keep).map(it => it.p).filter(p => photos.includes(p));
+    if (!drop.length) return;
+    const keep = items.length - drop.length;
+    if (!confirm(`えらばなかった ${drop.length} 枚を外します（のこす写真 ${keep} 枚）。写真のファイルは消しません。よろしいですか？`)) return;
+    const out = new Set(drop);
+    photos = photos.filter(p => !out.has(p));
+    removedPhotos.push(...drop);
+    if (selected && out.has(selected)) selected = null;
+    if (viewerPhoto && out.has(viewerPhoto)) closeViewer();
+    photosChanged();
+    sgReset();
+    showMsg('sgMsg', `${drop.length} 枚を外しました。のこした ${keep} 枚で ①〜③ を進めてください。番号が飛んでいるときは「① 名前を変える」で付け直せます。`
+      + '外した写真は、上の「外した写真を戻す」（または Ctrl+Z）で戻せます。', 'ok');
+  };
+
+  /* ----- 写真位置図（点と扇。緑＝のこす、灰＝はずす、青＝いま見ている写真） ----- */
+  let smap = null, markLayer = null, hoverI = -1, focusSet = new Set(), pop = null, popList = [];
+  const marks = new Map();
+  const located = list => list.filter(i => latOf(items[i].p) != null && !items[i].bad);
+  function fovOf(it) {
+    const mm = it.p.mm;
+    if (!mm) return 50;
+    return Math.min(120, Math.max(8, 2 * Math.atan((it.aspect < 1 ? 12 : 18) / mm) * 180 / Math.PI));
+  }
+  function markIcon(it, st) {
+    const R = st === 'h' ? 46 : 36, S = R * 2, c = R, d = dirOf(it.p);
+    const col = st === 'h' ? '#2563eb' : st === 'k' ? '#15803d' : '#8a8a85';
+    let fan = '';
+    if (d != null) {
+      const h = fovOf(it) / 2, rad = x => x * Math.PI / 180;
+      const pt = x => `${(c + R * Math.sin(rad(x))).toFixed(1)},${(c - R * Math.cos(rad(x))).toFixed(1)}`;
+      fan = `<path d="M${c},${c} L${pt(d - h)} A${R},${R} 0 0 1 ${pt(d + h)} Z" fill="${col}" fill-opacity="${st === 'n' ? 0.18 : 0.3}" stroke="${col}" stroke-width="1.5"/>`;
+    }
+    return L.divIcon({ className: 'sg-pmk', iconSize: [S, S], iconAnchor: [c, c],
+      html: `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}">${fan}<circle cx="${c}" cy="${c}" r="${st === 'h' ? 7 : 5.5}" fill="${col}" stroke="#fff" stroke-width="2"/><circle class="hit" cx="${c}" cy="${c}" r="10" fill="transparent"/></svg>` });
+  }
+  // 点を押したとき：画面の上で重なっている点（12 ピクセル以内）の写真を全部出す
+  function openSpot(i) {
+    const P = it => [latOf(it.p), lonOf(it.p)], at = smap.latLngToContainerPoint(P(items[i]));
+    popList = [...marks.keys()].filter(k => smap.latLngToContainerPoint(P(items[k])).distanceTo(at) <= 12).sort((a, b) => a - b);
+    if (!popList.includes(i)) popList = [i];
+    const size = smap.getSize(), w = Math.min(Math.min(popList.length, 4) * 122 + 8, size.x - 70);
+    const np = L.popup(popList.length > 1 ? { minWidth: w, maxWidth: w, maxHeight: size.y - 70, autoPanPadding: [10, 10] } : { maxWidth: 260, autoPanPadding: [20, 20] })
+      .setLatLng(P(items[i])).setContent(spotHtml());
+    pop = np;
+    np.openOn(smap);
+    focusSet = new Set(popList.length > 1 ? popList : []);
+    refreshMarks();
+    if (popList.length === 1) showCard(i);
+  }
+  function spotHtml() {
+    if (popList.length === 1) {
+      const i = popList[0], it = items[i], p = it.p;
+      return `<div class="sg-pop" data-i="${i}"><img src="${p.thumb}" alt="" style="aspect-ratio: ${it.aspect}"><div class="pn">${esc(p.name)}</div>`
+        + `<div>${p.date ? md(p.date) : ''}　${dirText(p)}</div>`
+        + `<div class="pb"><button type="button" class="pk ${it.keep ? 'on' : ''}">${it.keep ? '✓ のこす' : 'はずす'}</button><button type="button" class="pz" title="大きく見る">🔍</button></div></div>`;
+    }
+    return `<div class="sg-pop multi"><div class="pt">この場所で撮った写真 ${popList.length} 枚</div><div class="sg-pgrid">`
+      + popList.map(i => {
+        const it = items[i], p = it.p;
+        return `<div class="sg-pc ${it.keep ? 'keep' : ''}" data-i="${i}"><img src="${p.thumb}" alt="" style="aspect-ratio: ${it.aspect}" title="押すと ✓ が付く／はずれます">`
+          + `<div class="pn" title="${esc(p.name)}">${esc(p.name)}</div>`
+          + `<div class="pb"><button type="button" class="pk ${it.keep ? 'on' : ''}">${it.keep ? '✓ のこす' : 'はずす'}</button><button type="button" class="pz" title="大きく見る">🔍</button></div></div>`;
+      }).join('') + '</div></div>';
+  }
+  function initMap() {
+    if (smap) return;
+    smap = L.map('sgMap');
+    const gsi = (name, ext) => L.tileLayer(`https://cyberjapandata.gsi.go.jp/xyz/${name}/{z}/{x}/{y}.${ext}`, { maxNativeZoom: 18, maxZoom: 20,
+      attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>' });
+    const base = { '淡色地図': gsi('pale', 'png'), '標準地図': gsi('std', 'png'), '写真': gsi('seamlessphoto', 'jpg') };
+    base['淡色地図'].addTo(smap);
+    L.control.layers(base, null, { collapsed: false }).addTo(smap);
+    smap.attributionControl.setPrefix(false);
+    markLayer = L.layerGroup().addTo(smap);
+    smap.on('click', () => { if (focusSet.size) { focusSet.clear(); refreshMarks(); } });
+    smap.on('popupclose', e => {
+      if (e.popup !== pop) return;
+      pop = null;
+      if (popList.length > 1) { focusSet.clear(); refreshMarks(); }
+      popList = [];
+    });
+    $('sgMap').addEventListener('click', e => {
+      const b = e.target.closest('.sg-pop button, .sg-pop img');
+      if (!b || !pop) return;
+      const i = +b.closest('[data-i]').dataset.i;
+      if (b.classList.contains('pz')) { smap.closePopup(); openSgViewer(i); return; }
+      toggle(i);
+      pop.setContent(spotHtml());
+    });
+  }
+  function clearMap() {
+    if (smap) smap.closePopup();
+    marks.clear(); focusSet.clear(); hoverI = -1; popList = [];
+    if (markLayer) markLayer.clearLayers();
+    $('sgMapCol').classList.add('hidden');
+    $('sgCols').classList.remove('withmap');
+  }
+  function buildMap() {
+    const list = located(items.map((_, i) => i));
+    clearMap();
+    if (!list.length || typeof L === 'undefined') return;
+    $('sgMapCol').classList.remove('hidden');
+    $('sgCols').classList.add('withmap');
+    initMap();
+    for (const i of list) {
+      const m = L.marker([latOf(items[i].p), lonOf(items[i].p)], { keyboard: false, icon: markIcon(items[i], 'k') }).addTo(markLayer);
+      m.on('click', () => openSpot(i));
+      m._st = '';
+      marks.set(i, m);
+    }
+    const noDir = list.filter(i => dirOf(items[i].p) == null).length;
+    $('sgMapNote').innerHTML = `位置の記録がある写真 ${list.length} / ${items.length} 枚。`
+      + '<i style="background:#15803d"></i> のこす　<i style="background:#8a8a85"></i> はずす　<i style="background:#2563eb"></i> いま見ている写真。'
+      + '扇の向き＝撮った向き、扇の広さ＝写る範囲（ズーム）。点を押すと、その写真が出ます（同じ場所で撮った写真は、まとめて出ます）。'
+      + (noDir ? `（${noDir} 枚は向きの記録がないので点だけ）` : '');
+    render(); // 組の見出しに「📍 地図」を出す
+    setTimeout(() => {
+      smap.invalidateSize();
+      smap.fitBounds(L.latLngBounds(list.map(i => [latOf(items[i].p), lonOf(items[i].p)])), { padding: [30, 30], maxZoom: 18 });
+    });
+  }
+  function refreshMarks() {
+    for (const [i, m] of marks) {
+      const st = focusSet.has(i) || i === hoverI ? 'h' : items[i].keep ? 'k' : 'n';
+      if (m._st === st) continue;
+      m._st = st;
+      m.setIcon(markIcon(items[i], st));
+      m.setZIndexOffset(st === 'h' ? 2000 : st === 'k' ? 1000 : 0);
+    }
+  }
+  const mapBtn = list => marks.size && located(list).length ? '<button type="button" class="sg-gmap small" title="この組の写真を地図で見る">📍 地図</button>' : '';
+  const wide = () => window.matchMedia('(min-width: 1000px)').matches;
+  function focusOn(list) {
+    const l = located(list);
+    if (!l.length) return;
+    focusSet = new Set(l);
+    refreshMarks();
+    if (!wide()) $('sgMapCol').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    smap.fitBounds(L.latLngBounds(l.map(i => [latOf(items[i].p), lonOf(items[i].p)])), { padding: [40, 40], maxZoom: 19 });
+  }
+  function showCard(i) {
+    const el = $('sgGroups').querySelector(`.sg-ph[data-i="${i}"]`);
+    if (!el || !wide()) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 1600);
+  }
+  $('sgGroups').addEventListener('mouseover', e => {
+    const f = e.target.closest('.sg-ph'), i = f ? +f.dataset.i : -1;
+    if (i !== hoverI) { hoverI = i; refreshMarks(); }
+  });
+  $('sgGroups').addEventListener('mouseleave', () => { if (hoverI >= 0) { hoverI = -1; refreshMarks(); } });
+
+  /* ----- 大きく見る（← → でとなりの写真、スペースで ✓） ----- */
+  let vNow = -1, vUrl = null;
+  const listOf = i => items[i].g >= 0 ? groups[items[i].g] : others.filter(k => items[k].p.thumb && !items[k].bad);
+  function openSgViewer(i) { vNow = i; $('sgViewer').classList.remove('hidden'); showSgViewer(); }
+  async function showSgViewer() {
+    const it = items[vNow], p = it.p, g = listOf(vNow), want = vNow;
+    $('sgvImg').src = p.thumb; // まず小さい写真を出して、大きい写真に入れかえる
+    $('sgvTitle').textContent = `${it.g >= 0 ? `${it.g + 1} 組目` : 'そのほかの写真'}　${g.indexOf(vNow) + 1} / ${g.length} 枚目　${p.name}${p.date ? '　' + md(p.date) : ''}${dirText(p) ? '　' + dirText(p) : ''}${it.best ? '　（おすすめ）' : ''}`;
+    $('sgvKeep').textContent = it.keep ? '✓ のこす（押すと はずす）' : 'はずす（押すと のこす）';
+    $('sgvKeep').classList.toggle('off', !it.keep);
+    $('sgvStrip').innerHTML = g.map(i => `<img src="${items[i].p.thumb}" data-i="${i}" class="${items[i].keep ? 'keep' : ''} ${i === vNow ? 'now' : ''}" alt="">`).join('');
+    const now = $('sgvStrip').querySelector('.now');
+    if (now) now.scrollIntoView({ block: 'nearest', inline: 'center' });
+    try {
+      const url = URL.createObjectURL(await viewableBlob(p));
+      if (vNow !== want) return URL.revokeObjectURL(url);
+      if (vUrl) URL.revokeObjectURL(vUrl);
+      vUrl = url;
+      const big = new Image();
+      big.onload = () => { if (vNow === want) $('sgvImg').src = url; };
+      big.src = url;
+    } catch (e) { /* 小さい写真のまま */ }
+  }
+  function closeSgViewer() {
+    $('sgViewer').classList.add('hidden');
+    if (vUrl) URL.revokeObjectURL(vUrl);
+    vUrl = null; vNow = -1;
+    $('sgvImg').removeAttribute('src');
+  }
+  function step(d) { const g = listOf(vNow), k = g.indexOf(vNow); vNow = g[(k + d + g.length) % g.length]; showSgViewer(); }
+  $('sgvClose').onclick = closeSgViewer;
+  $('sgvPrev').onclick = () => step(-1);
+  $('sgvNext').onclick = () => step(1);
+  $('sgvKeep').onclick = () => { toggle(vNow); showSgViewer(); };
+  $('sgvStrip').onclick = e => { const im = e.target.closest('img'); if (im) { vNow = +im.dataset.i; showSgViewer(); } };
+  document.addEventListener('keydown', e => {
+    if ($('sgViewer').classList.contains('hidden')) return;
+    if (e.key === 'Escape') closeSgViewer();
+    else if (e.key === 'ArrowLeft') step(-1);
+    else if (e.key === 'ArrowRight') step(1);
+    else if (e.key === ' ' || e.key === 'Enter') { toggle(vNow); showSgViewer(); }
+    else return;
+    e.preventDefault();
+    e.stopImmediatePropagation(); // ほかの画面のキー操作（元に戻すなど）は動かさない
+  }, true);
+})();
+
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('off', s.id !== 'tab-' + b.dataset.tab));
   if (b.dataset.tab === 'map' && map) { map.invalidateSize(); scheduleGallery(); }
   if (b.dataset.tab === 'ledger') renderLedger();
   if (b.dataset.tab === 'rename') renderRename();
+  if (b.dataset.tab === 'select') sgOnShow();
 });
 
 /* ----- 写真を 1 枚ずつ選ぶ ----- */
