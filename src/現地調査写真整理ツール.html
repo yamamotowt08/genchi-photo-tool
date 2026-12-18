@@ -861,24 +861,43 @@ async function loadFolder(handle, opts = {}) {
   otherSaved = pick ? Object.fromEntries(Object.entries(saved).filter(([n]) => !pick.has(n))) : {};
   if (pick) entries.splice(0, entries.length, ...entries.filter(e => pick.has(e.name)));
   const unreadable = [];
-  let i = 0;
-  for (const entry of entries) {
-    $('folderName').textContent = `${pickedFiles ? '選んだ写真を' : `「${dir.name}」`} 読み込み中… ${++i} / ${entries.length}${isHeic(extOf(entry.name)) ? '（HEIC を変換しています）' : ''}`;
-    let file;
-    try { file = await entry.getFile(); } catch (e) { unreadable.push(entry.name); continue; }
-    const ex = await readExif(file);
-    const st = saved[entry.name] || {};
-    const p = {
-      handle: entry, name: entry.name, ext: extOf(entry.name),
-      date: ex.date || null, mtime: file.lastModified, gps: ex.gps || null,
-      lat: st.lat ?? ex.gps?.lat ?? null, lon: st.lon ?? ex.gps?.lon ?? null,
-      dir: st.dir ?? ex.gps?.dir ?? 0, label: st.label ?? null, alen: null,
-      use: st.use ?? ((st.inMap ?? true) && (st.inLedger ?? true)), desc: st.desc ?? '', seq: st.seq ?? null,
-      rnOn: true, rnCustom: '', thumb: null, sig: `${file.size}-${file.lastModified}`,
-    };
-    p.thumb = await makeThumb(file, p.ext);
-    (st.removed ? removedPhotos : photos).push(p);
-  }
+  // 写真が多いときに速く読めるよう、何枚かずつ同時に読む（小さな写真を作るのに時間がかかるため）。並びは元の順のまま
+  let done = 0, heic = 0;
+  const showProgress = () => { $('folderName').textContent = `${pickedFiles ? '選んだ写真を' : `「${dir.name}」`} 読み込み中… ${done} / ${entries.length}${heic ? '（HEIC を変換しています）' : ''}`; };
+  showProgress();
+  const loaded = new Array(entries.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < entries.length) {
+      const k = next++, entry = entries[k];
+      const h = isHeic(extOf(entry.name));
+      if (h) { heic++; showProgress(); }
+      try {
+        let file;
+        try { file = await entry.getFile(); } catch (e) { unreadable.push(entry.name); continue; }
+        const ex = await readExif(file);
+        const st = saved[entry.name] || {};
+        const p = {
+          handle: entry, name: entry.name, ext: extOf(entry.name),
+          date: ex.date || null, mtime: file.lastModified, gps: ex.gps || null,
+          lat: st.lat ?? ex.gps?.lat ?? null, lon: st.lon ?? ex.gps?.lon ?? null,
+          dir: st.dir ?? ex.gps?.dir ?? 0, label: st.label ?? null, alen: null,
+          use: st.use ?? ((st.inMap ?? true) && (st.inLedger ?? true)), desc: st.desc ?? '', seq: st.seq ?? null,
+          rnOn: true, rnCustom: '', thumb: null, sig: `${file.size}-${file.lastModified}`,
+        };
+        p.thumb = await makeThumb(file, p.ext);
+        loaded[k] = { p, removed: !!st.removed };
+      } finally {
+        if (h) heic--;
+        done++;
+        showProgress();
+      }
+    }
+  };
+  // HEIC の変換は 1 枚ずつしかできないので、HEIC があるときは 1 枚ずつ読む
+  const n = entries.some(e => isHeic(extOf(e.name))) ? 1 : Math.min(6, Math.max(2, (navigator.hardwareConcurrency || 4) - 1));
+  await Promise.all(Array.from({ length: Math.min(n, entries.length) }, worker));
+  for (const x of loaded) if (x) (x.removed ? removedPhotos : photos).push(x.p);
   $('folderName').textContent = pickedFiles ? `選んだ写真 ${photos.length} 枚（フォルダを選ばずに使っています。入力した内容は、このパソコンの中に保存します）`
     : pick ? `「${dir.name}」 選んだ写真 ${photos.length} 枚（フォルダには ${all} 枚）` : `「${dir.name}」 写真 ${photos.length} 枚`;
   $('pickTools').classList.toggle('hidden', !pick);
@@ -1532,7 +1551,34 @@ function computeAvoid(m = map, f = 1) {
     const ux = Math.sin(t), uy = -Math.cos(t);
     return { p, x: pt.x, y: pt.y, ux, uy, ang: norm360(p.dir), L: p.alen || 1, lockL: !!p.alen, half: 5 * as, base: Math.atan2(-uy, -ux), fixed: !!p.label, c: null };
   });
-  if (items.length > 400) return out; // 写真がとても多いときは、時間がかかるのでしない
+  // 近くの写真だけを比べる（写真が多いときに速くするため）。番号を離して置ける所・矢印の先・手で動かした番号までを囲む四角が
+  // 重なる写真どうしだけが、ぶつかる可能性がある。図の外の遠い写真は使わない
+  const ext = Math.max(47 * as, 6.4 * r + R + 2) + 4;
+  items.forEach(it => {
+    it.box = [it.x - ext, it.y - ext, it.x + ext, it.y + ext];
+    if (it.fixed) { const o = labelOffset(it.p, null); const lx = it.x + o.dx * f, ly = it.y + o.dy * f; it.box = [Math.min(it.box[0], lx - R - 4), Math.min(it.box[1], ly - R - 4), Math.max(it.box[2], lx + R + 4), Math.max(it.box[3], ly + R + 4)]; }
+  });
+  const near = items.filter(it => it.box[2] > 0 && it.box[3] > 0 && it.box[0] < size.x && it.box[1] < size.y);
+  if (near.length > 1500) return out;
+  items.length = 0; items.push(...near);
+  const cell = 2 * ext, grid = new Map(), ck = (i, j) => i + ',' + j;
+  items.forEach(it => {
+    for (let i = Math.floor(it.box[0] / cell); i <= Math.floor(it.box[2] / cell); i++) for (let j = Math.floor(it.box[1] / cell); j <= Math.floor(it.box[3] / cell); j++) {
+      if (!grid.has(ck(i, j))) grid.set(ck(i, j), []);
+      grid.get(ck(i, j)).push(it);
+    }
+  });
+  let pairs = 0;
+  items.forEach(it => {
+    const nb = new Set();
+    for (let i = Math.floor(it.box[0] / cell); i <= Math.floor(it.box[2] / cell); i++) for (let j = Math.floor(it.box[1] / cell); j <= Math.floor(it.box[3] / cell); j++)
+      for (const o of grid.get(ck(i, j)) || []) if (o !== it && o.box[0] < it.box[2] && o.box[2] > it.box[0] && o.box[1] < it.box[3] && o.box[3] > it.box[1]) nb.add(o);
+    it.nb = [...nb];
+    pairs += it.nb.length;
+  });
+  // 画面で、詰まりすぎ（とても広い範囲に写真がたくさんあるとき）は、よけても読めるようにならず時間ばかりかかるので、しない
+  // （Word や画像を作るときは、時間がかかってもよける）
+  if (pairs > 40000 && !rendering) return out;
   // 矢印：根元の点の外側から矢じりの先まで（太さは白い縁と矢じりを少し含める）。L は長さの割合
   const segOf = (it, L = it.L) => [it.x + it.ux * (g + 4.5) * as, it.y + it.uy * (g + 4.5) * as, it.x + it.ux * Math.max(g + 8, 39 * L) * as, it.y + it.uy * Math.max(g + 8, 39 * L) * as];
   const segDist = (cx, cy, [x1, y1, x2, y2]) => {
@@ -1564,14 +1610,14 @@ function computeAvoid(m = map, f = 1) {
     return c;
   };
   const LENS = [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.45];
-  const arrowCost = (it, L) => items.reduce((c, o) => o === it || !o.done ? c : c + arrowHit(it, o, L), 0);
+  const arrowCost = (it, L) => it.nb.reduce((c, o) => !o.done ? c : c + arrowHit(it, o, L), 0);
   for (const it of items) {
     if (it.lockL) { it.done = true; continue; }
     let best = { L: 1, c: arrowCost(it, 1) };
     for (const L of LENS) { const c = arrowCost(it, L); if (c < best.c - 0.01) best = { L, c }; if (c === 0) { best = { L, c }; break; } }
     // 自分を短くしても重なるときは、先に置いた相手の矢印を短くしてみる
-    if (best.c > 0) for (const o of items) {
-      if (o === it || !o.done || o.lockL || !arrowHit(it, o, best.L)) continue;
+    if (best.c > 0) for (const o of it.nb) {
+      if (!o.done || o.lockL || !arrowHit(it, o, best.L)) continue;
       for (const Lo of LENS) {
         if (Lo >= o.L) continue;
         const was = o.L; o.L = Lo;
@@ -1587,14 +1633,15 @@ function computeAvoid(m = map, f = 1) {
   // ほかの番号・すべての矢印・図のふち、離して置くときは、引き出し線がほかの番号の上を通らないかも見る
   const cost = (it, cx, cy) => {
     let c = 0;
-    for (const o of items) {
-      if (o !== it && o.c) { const d = Math.hypot(cx - o.c[0], cy - o.c[1]); if (d < 2 * R + 2) c += 2 * R + 2 - d; }
+    const d0 = segDist(cx, cy, it.seg); if (d0 < R + it.half) c += R + it.half - d0;
+    for (const o of it.nb) {
+      if (o.c) { const d = Math.hypot(cx - o.c[0], cy - o.c[1]); if (d < 2 * R + 2) c += 2 * R + 2 - d; }
       const d2 = segDist(cx, cy, o.seg); if (d2 < R + o.half) c += R + o.half - d2;
     }
     if (cx < R || cy < R || cx > size.x - R || cy > size.y - R) c += 4 * R;
     if (Math.hypot(cx - it.x, cy - it.y) > r + 3) {
       const lead = [it.x, it.y, cx, cy];
-      for (const o of items) if (o !== it && o.c) { const d = segDist(o.c[0], o.c[1], lead); if (d < R) c += (R - d) * 0.6; }
+      for (const o of it.nb) if (o.c) { const d = segDist(o.c[0], o.c[1], lead); if (d < R) c += (R - d) * 0.6; }
     }
     return c;
   };
@@ -1628,7 +1675,7 @@ function computeAvoid(m = map, f = 1) {
   }
   // ③ ほかの写真の番号の上を通る矢印は、番号の手前で止まるように短くする（ほかの矢印と重ならない長さで）
   for (const it of items) {
-    const hitsLabel = L => items.some(o => o !== it && o.c && segDist(o.c[0], o.c[1], segOf(it, L)) < R + it.half - 1);
+    const hitsLabel = L => it.nb.some(o => o.c && segDist(o.c[0], o.c[1], segOf(it, L)) < R + it.half - 1);
     if (it.lockL || !hitsLabel(it.L)) continue;
     const L = LENS.find(x => x <= it.L && !hitsLabel(x) && arrowCost(it, x) <= arrowCost(it, it.L));
     if (L) { it.L = L; it.seg = segOf(it); }
@@ -2837,6 +2884,7 @@ function renderGallery() {
       card.querySelector('.gal-del').onclick = () => deleteSheet(i);
     });
   }
+  const avoidSig = autoOn() ? byNumber().map(p => [p.no, p.lat, p.lon, p.dir, p.label ? p.label.dx + ':' + p.label.dy : '', p.alen || ''].join()).join(';') + '|' + [arrowScale(), labelScale(), arrowGap(), leaderOn(), planPaper().name].join() : '';
   const key = $('mapLayer').value, lkey = key + (LAYERS[key].bg ? ':' + bgVer : '') + (LAYERS[key].q && qmap ? ':' + qmap.url + ':' + qmap.tile : ''), mainW = map.getSize().x || 1;
   sheets.forEach((sh, i) => {
     const m = minis[i], mm = m.map;
@@ -2860,7 +2908,9 @@ function renderGallery() {
     if (m.bridgeKey !== bk) { if (m.bridges) m.bridges.remove(); m.bridges = bk ? attachBridges(mm, f) : null; m.bridgeKey = bk; }
     else if (m.bridges) m.bridges.update(); // 動かした名前の位置を反映する
     m.marks.clearLayers();
-    m.auto = autoOn() ? computeAvoid(mm, f) : null; // この小さい図に合わせて重なりをよける
+    // この小さい図に合わせて重なりをよける（写真や設定、図の範囲が変わっていなければ、前の結果を使う）
+    const ak = avoidSig && [sh.center, sh.S, w, mm.getSize().y, f].join() + avoidSig;
+    if (m.autoKey !== ak || m.autoPhotos !== photos) { m.auto = ak ? computeAvoid(mm, f) : null; m.autoKey = ak; m.autoPhotos = photos; }
     for (const p of byNumber()) {
       if (p.lat == null) continue;
       const pt = mm.latLngToContainerPoint([p.lat, p.lon]);
@@ -7201,11 +7251,17 @@ async function makeMapPages(progress, opts = {}) {
 }
 // 平面図のページと、写真台帳に載せる写真（list）から Word ファイルを作る
 async function makeLedgerBlob(pages, list, progress, label = '') {
-  const entries = [];
-  for (const [i, p] of list.entries()) {
-    progress(`${label}写真を入れています… ${i + 1} / ${list.length}`);
-    entries.push({ no: p.no, name: p.name, desc: p.desc, img: await photoJpeg(p) });
-  }
+  // 写真が多いときに速く作れるよう、何枚かずつ同時に小さくする（HEIC があるときは 1 枚ずつ）。並びは番号順のまま
+  const entries = new Array(list.length);
+  let next = 0, done = 0;
+  const n = list.some(p => isHeic(p.ext)) ? 1 : 4;
+  await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => {
+    while (next < list.length) {
+      const i = next++, p = list[i];
+      entries[i] = { no: p.no, name: p.name, desc: p.desc, img: await photoJpeg(p) };
+      progress(`${label}写真を入れています… ${++done} / ${list.length}`);
+    }
+  }));
   progress(`${label}Word ファイルにまとめています…`);
   return buildDocx(pages, entries, { rows: docxRows(), cols: docxCols(), plan: planPaper(), ledger: ledgerPaper() });
 }
