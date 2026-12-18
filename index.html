@@ -229,6 +229,10 @@ if (typeof exports === 'object' && typeof module === 'object') {
   .gal-btns { display: flex; gap: 6px; flex-wrap: wrap; }
   .gal-title { display: flex; align-items: center; gap: 6px; color: var(--text); font-weight: 700; font-size: 14px; white-space: nowrap; }
   .gal-title input { flex: 1; min-width: 0; margin: 0; padding: 4px 8px; font-weight: 400; }
+  .gal-grp { display: none; align-items: center; gap: 6px; color: var(--text); font-size: 13px; margin-top: 4px; }
+  .num-group .gal-grp { display: flex; }
+  .gal-grp select { width: auto; margin: 0; padding: 2px 6px; }
+  .gal-grp-dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; }
   .fgd-label span { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font-weight: 700; font-size: 14px;
     letter-spacing: 5px; color: #333; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; pointer-events: none; }
   /* 写真位置図：いつも出すのは 1 行だけ。ほかは、ボタンで開く箱にしまう */
@@ -673,8 +677,8 @@ if (typeof exports === 'object' && typeof module === 'object') {
           <label title="平面図（写真位置図）を印刷する紙。③ の「平面図」と同じ設定です">平面図の紙
             <select id="mapPaper" class="map-paper"><option value="A3L">A3 横</option><option value="A3P">A3 縦</option><option value="A4L">A4 横</option><option value="A4P">A4 縦</option></select>
           </label>
-          <label title="「分割図ごとに 1 から」にすると、分割図ごとに番号を 1、2、3… と振り直します（写真台帳では「1-3」のように分割図の名前を付けます。どの分割図にも入らない写真は「その他-1」…）。分割図を描いたときだけ使えます">番号の振り方
-            <select id="numMode"><option value="all">通し番号</option><option value="sheet">分割図ごとに 1 から</option></select>
+          <label title="「分割図ごとに 1 から」：分割図ごとに番号を 1、2、3… と振り直します（写真台帳では「1-3」のように分割図の名前を付けます）。「分割図のまとまりごとに 1 から」：下の分割図の一覧で、分割図ごとに「まとまり」（A・B…）を選ぶと、同じまとまりの分割図を続けて 1 から通し番号にし、まとまりごとに番号の色を変えます（写真台帳では「A-3」）。どの分割図にも入らない写真は「その他-1」…。分割図を描いたときだけ使えます">番号の振り方
+            <select id="numMode"><option value="all">通し番号</option><option value="sheet">分割図ごとに 1 から</option><option value="group">分割図のまとまりごとに 1 から</option></select>
           </label>
           <button id="sheetDraw" title="全体図の上をドラッグして、分割図にする範囲を四角で囲みます">＋ 範囲を描く</button>
           <button id="sheetAuto" title="写真のある範囲に、分割図を自動で並べます">自動で並べる</button>
@@ -838,7 +842,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.63.0';
+const TOOL_VERSION = '1.64.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -1230,7 +1234,7 @@ const byNumber = () => {
 /* ----- 番号の振り方：「分割図ごとに 1 から」のときは、写真が入っている分割図ごとに 1、2、3…（台帳などでは「分割図の名前-番号」） ----- */
 // 描いた分割図があるときだけ（Word を作る間だけの自動の分割図では、番号は変えない）
 function numBySheet() {
-  try { return $('numMode').value === 'sheet' && sheetList.length > 0 && !autoKeep && sheets.length > 0; }
+  try { return ($('numMode').value === 'sheet' || $('numMode').value === 'group') && sheetList.length > 0 && !autoKeep && sheets.length > 0; }
   catch (e) { return false; } // 起動の途中（まだ分割図の変数ができていないとき）
 }
 let subMap = null, subSig = '';
@@ -1238,25 +1242,47 @@ function subOf(p) {
   if (!p || !p.use || !numBySheet()) return null;
   if (!subMap) {
     subMap = new Map();
-    const cnt = new Map(), boxes = sheets.map((sh, k) => sheetPrintBounds(k));
-    for (const q of byNo()) {
-      // 写真が入っている分割図（重なっているときは番号の小さい分割図）。どれにも入らない写真は「その他」
+    const group = $('numMode').value === 'group', boxes = sheets.map((sh, k) => sheetPrintBounds(k));
+    // 写真が入っている分割図（重なっているときは番号の小さい分割図）。どれにも入らない写真は「その他」
+    const rows = byNo().map(q => {
       const i = q.lat == null ? -1 : boxes.findIndex(b => b.contains([q.lat, q.lon]));
-      const n = (cnt.get(i) || 0) + 1;
-      cnt.set(i, n);
-      subMap.set(q, { i, n, pre: i < 0 ? 'その他' : sheetTitle(i) });
-    }
+      return { q, i, k: i < 0 ? 1e9 : i, g: i < 0 ? 'その他' : group ? sheetGroup(i) : sheetTitle(i) };
+    });
+    // まとまりの順は、そのまとまりのいちばん番号の小さい分割図の順。まとまりの中は、分割図の順 → 今の番号の順
+    const rank = new Map();
+    for (const r of rows) if (!rank.has(r.g) || r.k < rank.get(r.g)) rank.set(r.g, r.k);
+    const gs = [...rank.keys()].sort((a, b) => rank.get(a) - rank.get(b));
+    rows.sort((a, b) => rank.get(a.g) - rank.get(b.g) || (group ? a.k - b.k : 0) || a.q.no - b.q.no);
+    const cnt = new Map();
+    rows.forEach((r, order) => {
+      const n = (cnt.get(r.g) || 0) + 1;
+      cnt.set(r.g, n);
+      subMap.set(r.q, { i: r.i, n, pre: r.g, order, ci: group ? (r.g === 'その他' ? -1 : gs.indexOf(r.g)) : 0 });
+    });
   }
   return subMap.get(p) || null;
 }
-const subGroup = p => { const x = subOf(p); return !x || x.i < 0 ? 1e9 : x.i; };
+const subGroup = p => { const x = subOf(p); return x ? x.order : 1e9; };
+// 分割図のまとまり（A・B…。選んでいなければ A）
+const GROUPS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+const sheetGroup = i => (sheetList[i] && GROUPS.includes(sheetList[i].grp)) ? sheetList[i].grp : 'A';
+// まとまりごとの番号の色（はじめのまとまりは「番号の色」、そのあとは見分けやすい色の順。「その他」は灰色）
+const GROUP_COLORS = ['#0050d0', '#00a040', '#ff8c00', '#9c27b0', '#795548', '#e91e63', '#008b8b'];
+function labelColorOf(p) {
+  const x = subOf(p);
+  if (!x || $('numMode').value !== 'group' || x.ci === 0) return labelColor();
+  if (x.ci < 0) return '#666666';
+  const own = labelColor().toLowerCase(), list = GROUP_COLORS.filter(c => c !== own);
+  return list[(x.ci - 1) % list.length];
+}
 const dispNo = p => { const x = subOf(p); return x ? x.n : p.no; };                  // 図の丸の中の番号
 const subPre = p => { const x = subOf(p); return x ? x.pre : ''; };                  // 番号の前に付ける分割図の名前
 const dispLabel = p => { const x = subOf(p); return x ? `${x.pre}-${x.n}` : String(p.no); }; // 台帳・一覧の番号
 // 写真の場所や分割図、番号が変わったら、分割図ごとの番号を付け直す（変わったときだけ、地図の番号と一覧を描き直す）
 function refreshSubNumbers() {
   subMap = null;
-  const sig = numBySheet() ? byNo().map(p => p.name + ':' + dispLabel(p)).join('|') : '';
+  const sig = numBySheet() ? byNo().map(p => p.name + ':' + dispLabel(p) + ':' + labelColorOf(p)).join('|') : '';
+  if ($('sheetGallery')) $('sheetGallery').classList.toggle('num-group', $('numMode').value === 'group');
   if (sig === subSig) return;
   subSig = sig;
   if (typeof renderMarkers === 'function' && map) { renderMarkers(); renderMapList(); scheduleGallery(); }
@@ -1721,14 +1747,14 @@ function arrowSvg(deg, scale, highlight, len = 1) {
     `</svg>`;
 }
 // 丸で囲んだ番号
-function labelSvg(no, scale, highlight) {
+function labelSvg(no, scale, highlight, color = labelColor()) {
   const s = 30 * scale;
   const fs = no >= 100 ? 8.5 : no >= 10 ? 11 : 13;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 30 30">` +
     (highlight ? `<circle cx="15" cy="15" r="14" fill="rgba(37,99,235,.14)" stroke="#2563eb" stroke-width="1.2" stroke-dasharray="3 2" pointer-events="none"/>` : '') +
     `<circle class="hit" cx="15" cy="15" r="12.5" fill="transparent"/>` +
-    `<circle cx="15" cy="15" r="10.5" fill="#fff" stroke="${labelColor()}" stroke-width="2" pointer-events="none"/>` +
-    `<text pointer-events="none" x="15" y="${(15 + fs * 0.36).toFixed(1)}" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="${fs}" fill="${labelColor()}">${no}</text>` +
+    `<circle cx="15" cy="15" r="10.5" fill="#fff" stroke="${color}" stroke-width="2" pointer-events="none"/>` +
+    `<text pointer-events="none" x="15" y="${(15 + fs * 0.36).toFixed(1)}" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="${fs}" fill="${color}">${no}</text>` +
     `</svg>`;
 }
 const arrowScale = () => +$('mapScale').value;
@@ -3095,7 +3121,9 @@ function renderGallery() {
     sheets.forEach((sh, i) => {
       const card = document.createElement('div');
       card.className = 'gal-card';
-      card.innerHTML = `<label class="gal-title">名前<input type="text" class="gal-name" placeholder="${i + 1}"></label><div class="sub gal-info"></div><div class="gal-map"></div>
+      card.innerHTML = `<label class="gal-title">名前<input type="text" class="gal-name" placeholder="${i + 1}"></label>`
+        + `<label class="gal-grp" title="同じまとまりの分割図は、続けて 1 から通し番号にします（「番号の振り方」が「分割図のまとまりごとに 1 から」のとき）">まとまり<select class="gal-grp-sel">${GROUPS.map(g => `<option>${g}</option>`).join('')}</select><i class="gal-grp-dot"></i></label>`
+        + `<div class="sub gal-info"></div><div class="gal-map"></div>
         <div class="gal-btns"><button class="small gal-open">大きく表示して直す</button><button class="small gal-del">削除</button></div>`;
       $('galGrid').appendChild(card);
       const nameInput = card.querySelector('.gal-name');
@@ -3110,6 +3138,8 @@ function renderGallery() {
         updateScaleInfo();
         scheduleSave();
       });
+      const grpSel = card.querySelector('.gal-grp-sel');
+      grpSel.addEventListener('change', () => { sheetList[i].grp = grpSel.value; scheduleSave(); });
       const mm = L.map(card.querySelector('.gal-map'), { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false,
         doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false, zoomSnap: 0, maxZoom: 20 });
       minis.push({ map: mm, layerKey: null, layer: null, marks: L.layerGroup().addTo(mm), frame: null, gis: null, gisKey: null });
@@ -3153,14 +3183,16 @@ function renderGallery() {
       if (g) {
         const ll = [mm.containerPointToLatLng([pt.x + g.x1 * f, pt.y + g.y1 * f]), mm.containerPointToLatLng([pt.x + g.x2 * f, pt.y + g.y2 * f])];
         L.polyline(ll, { color: '#fff', weight: lw.halo * f, opacity: 1, lineCap: 'round', interactive: false }).addTo(m.marks);
-        L.polyline(ll, { color: labelColor(), weight: lw.line * f, opacity: 1, lineCap: 'round', interactive: false }).addTo(m.marks);
+        L.polyline(ll, { color: labelColorOf(p), weight: lw.line * f, opacity: 1, lineCap: 'round', interactive: false }).addTo(m.marks);
       }
       L.marker([p.lat, p.lon], { interactive: false, keyboard: false,
         icon: L.divIcon({ className: 'pm', html: arrowSvg(p.dir, arrowScale() * f, false, arrowLen(p, m.auto)), iconSize: [as, as], iconAnchor: [as / 2, as / 2] }) }).addTo(m.marks);
       L.marker(mm.containerPointToLatLng([pt.x + o.dx * f, pt.y + o.dy * f]), { interactive: false, keyboard: false,
-        icon: L.divIcon({ className: 'pm', html: labelSvg(dispNo(p), labelScale() * f, false), iconSize: [ls, ls], iconAnchor: [ls / 2, ls / 2] }) }).addTo(m.marks);
+        icon: L.divIcon({ className: 'pm', html: labelSvg(dispNo(p), labelScale() * f, false, labelColorOf(p)), iconSize: [ls, ls], iconAnchor: [ls / 2, ls / 2] }) }).addTo(m.marks);
     }
     const card = $('galGrid').children[i];
+    card.querySelector('.gal-grp-sel').value = sheetGroup(i);
+    { const first = byNo().find(p => { const x = subOf(p); return x && x.i === i; }); card.querySelector('.gal-grp-dot').style.background = first ? labelColorOf(first) : 'transparent'; }
     card.querySelector('.gal-info').textContent = `縮尺 ${fmtScale(sh.S)}　・　写真 ${inside.length ? 'No.' + inside.join('、') : 'なし'}`;
     card.classList.toggle('sel', i + 1 === sheetIdx);
   });
@@ -3175,7 +3207,7 @@ function arrowIcon(p) {
 }
 function labelIcon(p) {
   const s = 30 * labelScale() * viewF;
-  return L.divIcon({ className: 'pm', html: labelSvg(dispNo(p), labelScale() * viewF, p === selected), iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
+  return L.divIcon({ className: 'pm', html: labelSvg(dispNo(p), labelScale() * viewF, p === selected, labelColorOf(p)), iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
 }
 function labelLatLng(p) {
   const a = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p);
@@ -3237,9 +3269,9 @@ function placeLeader(p, lp) {
   const g = leaderLine(p, lp ? { dx: (lp.x - a.x) / F, dy: (lp.y - a.y) / F } : labelOffset(p));
   if (!g) { if (m.leader) { m.leader.forEach(x => map.removeLayer(x)); m.leader = null; } return; }
   const ll = [map.containerPointToLatLng([a.x + g.x1 * F, a.y + g.y1 * F]), map.containerPointToLatLng([a.x + g.x2 * F, a.y + g.y2 * F])], lw = { halo: leaderW().halo * F, line: leaderW().line * F };
-  if (!m.leader) m.leader = ['#fff', labelColor()].map(color => L.polyline(ll, { color, opacity: 1, lineCap: 'round', interactive: false }).addTo(map));
+  if (!m.leader) m.leader = ['#fff', labelColorOf(p)].map(color => L.polyline(ll, { color, opacity: 1, lineCap: 'round', interactive: false }).addTo(map));
   m.leader[0].setLatLngs(ll).setStyle({ weight: lw.halo });
-  m.leader[1].setLatLngs(ll).setStyle({ weight: lw.line, color: labelColor() });
+  m.leader[1].setLatLngs(ll).setStyle({ weight: lw.line, color: labelColorOf(p) });
 }
 // 番号は画面上の距離で矢印からずらしているので、拡大縮小のたびに置き直す
 function placeLabels() { markers.forEach((m, p) => { m.label.setLatLng(labelLatLng(p)); placeLeader(p); }); placeRotHandle(); }
@@ -3493,7 +3525,7 @@ function setDocxLayout(m) {
   $('docxSplit').value = [10, 20, 30, 50, 100].includes(m.docxSplit) ? String(m.docxSplit) : '0';
   $('docxAutoSheet').value = m.docxAutoSheet === 'off' ? 'off' : 'auto';
   $('docxOverallSplit').value = m.docxOverallSplit === 'off' ? 'off' : 'auto';
-  $('numMode').value = m.numMode === 'sheet' ? 'sheet' : 'all';
+  $('numMode').value = ['sheet', 'group'].includes(m.numMode) ? m.numMode : 'all';
   $('docxMapPaper').value = PAPERS[m.mapPaper] ? m.mapPaper : 'A3L';
   $('docxPaper').value = PAPERS[m.ledgerPaper] ? m.ledgerPaper : 'A4P';
   if ($('docxMapPaper').value !== $('mapPaper').value || PAPER_W_M !== planPaper().mapW / 1440 * 0.0254) applyPlanPaper();
@@ -3501,7 +3533,9 @@ function setDocxLayout(m) {
 }
 $('numMode').addEventListener('change', () => {
   if ($('numMode').value === 'sheet' && !sheetList.length) showMsg('mapMsg', '分割図ごとの番号は、分割図を描くと使えます（「＋ 範囲を描く」か「自動で並べる」）。今は通し番号のままです。', 'warn');
-  else showMsg('mapMsg', $('numMode').value === 'sheet' ? '分割図ごとに、番号を 1 から振り直しました（写真台帳では「1-3」のように分割図の名前を付けます）。' : '通し番号に戻しました。', 'ok');
+  else showMsg('mapMsg', $('numMode').value === 'sheet' ? '分割図ごとに、番号を 1 から振り直しました（写真台帳では「1-3」のように分割図の名前を付けます）。'
+    : $('numMode').value === 'group' ? '分割図のまとまりごとに、番号を 1 から通しで振りました。まとまり（A・B…）は、下の分割図の一覧で分割図ごとに選べます。まとまりごとに番号の色を変え、写真台帳では「A-3」のように付けます。'
+    : '通し番号に戻しました。', 'ok');
   scheduleSave();
   renderLedger();
 });
@@ -3622,7 +3656,7 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
     ctx.moveTo((pt.x + g.x1) * k, (pt.y + g.y1) * k);
     ctx.lineTo((pt.x + g.x2) * k, (pt.y + g.y2) * k);
     ctx.strokeStyle = '#fff'; ctx.lineWidth = lw.halo * k; ctx.stroke();
-    ctx.strokeStyle = labelColor(); ctx.lineWidth = lw.line * k; ctx.stroke();
+    ctx.strokeStyle = labelColorOf(p); ctx.lineWidth = lw.line * k; ctx.stroke();
   }
   ctx.restore();
   for (const p of shown) {
@@ -3632,7 +3666,7 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
   }
   for (const p of shown) {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p);
-    const img = await svgImg(labelSvg(dispNo(p), labelScale(), false));
+    const img = await svgImg(labelSvg(dispNo(p), labelScale(), false, labelColorOf(p)));
     if (img) ctx.drawImage(img, (pt.x + o.dx) * k - ls / 2, (pt.y + o.dy) * k - ls / 2, ls, ls);
   }
 
@@ -7142,7 +7176,7 @@ async function buildDocx(pages, entries, layout = { rows: 3, cols: 1, plan: PAPE
       if (m.leader) {
         const p1 = pt(m.leader.x1, m.leader.y1), p2 = pt(m.leader.x2, m.leader.y2);
         const bx = Math.min(p1.x, p2.x), by = Math.min(p1.y, p2.y), bw = Math.abs(p2.x - p1.x), bh = Math.abs(p2.y - p1.y);
-        kids.push({ x: bx, y: by, cx: bw, cy: bh, xml: o => lineChild(o, bw, bh, p2.x < p1.x, p2.y < p1.y, m.leader.w * mw * TW, labelColor(), false, id0 + i * 4, `引き出し線 No.${m.no}`) });
+        kids.push({ x: bx, y: by, cx: bw, cy: bh, xml: o => lineChild(o, bw, bh, p2.x < p1.x, p2.y < p1.y, m.leader.w * mw * TW, m.color || labelColor(), false, id0 + i * 4, `引き出し線 No.${m.no}`) });
       }
       // 矢印：根元から撮影方向へ 39 単位（画面の矢印と同じ長さ）。枠は根元と先を対角にした四角
       // （根元を短くしたときは、撮影位置から gap だけ先から始める）
@@ -7260,10 +7294,10 @@ async function buildDocx(pages, entries, layout = { rows: 3, cols: 1, plan: PAPE
 }
 
 // 番号の丸を、背景が透明な画像にする（画面の番号と同じ絵）
-async function labelPng(no) {
+async function labelPng(no, color) {
   const c = document.createElement('canvas');
   c.width = c.height = 240;
-  const img = await loadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(labelSvg(no, 8, false)));
+  const img = await loadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(labelSvg(no, 8, false, color)));
   if (img) c.getContext('2d').drawImage(img, 0, 0, 240, 240);
   return canvasBlob(c, 'image/png');
 }
@@ -7281,7 +7315,7 @@ async function renderFigurePage(asShapes, caption, key) {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]), o = labelOffset(p), g = leaderLine(p, o);
     if (pt.x < box.x || pt.y < box.y || pt.x > box.x + box.w || pt.y > box.y + box.h) continue; // この図の外の写真は載せない（Word で図の外にはみ出さないように）
     marks.push({ no: dispLabel(p), dir: norm360(p.dir), gap: arrowGap(), alen: arrowLen(p), ax: X(pt.x), ay: Y(pt.y), lx: X(pt.x + o.dx), ly: Y(pt.y + o.dy),
-      as: arrowScale() / W, ls: labelScale() / W, labelPng: await labelPng(dispNo(p)),
+      as: arrowScale() / W, ls: labelScale() / W, labelPng: await labelPng(dispNo(p), labelColorOf(p)), color: labelColorOf(p),
       leader: g && { x1: X(pt.x + g.x1), y1: Y(pt.y + g.y1), x2: X(pt.x + g.x2), y2: Y(pt.y + g.y2), w: leaderW().line / W } });
   }
   // 見る窓で番号をつかむための位置（画像の px）。写真の番号の丸と、全体図の分割図の番号の札
