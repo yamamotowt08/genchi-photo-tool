@@ -232,7 +232,9 @@ if (typeof exports === 'object' && typeof module === 'object') {
   .mphoto { position: relative; box-sizing: border-box; border: 2px solid #fff; outline: 1.5px solid var(--pc, #e60012); background: #fff; cursor: move; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
   .mphoto img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
   .mphoto svg { position: absolute; left: 0; top: 0; transform: translate(-45%, -45%); pointer-events: none; }
+  .pm .mphoto:not(.mini), .pm .mph-size { pointer-events: all; } /* 地図の印は、ふだんは押せる所だけ押せる（.hit）。写真は全体をつかめる */
   .mphoto.mini { cursor: default; box-shadow: none; }
+  .mph-size { position: absolute; right: -7px; bottom: -7px; width: 14px; height: 14px; background: #fff; border: 2px solid var(--pc, #e60012); border-radius: 3px; cursor: nwse-resize; }
   .mi-photo { display: none; }
   .photo-pick .mi-photo { display: inline-flex; }
   .gal-grp { display: none; align-items: center; gap: 6px; color: var(--text); font-size: 13px; margin-top: 4px; }
@@ -664,6 +666,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
         <label title="地図の上に、写真そのものも小さく出します（画像・Word にも入ります）。写真の角に番号を付け、撮った場所と細い線でつなぐので、どの番号の写真かわかります。「えらんだ写真だけ」のときは、右の一覧で「地図に写真」にチェックした写真だけ出します。写真はドラッグで動かせます（ダブルクリックで元の位置）">地図に写真
           <select id="mapPhotos"><option value="off">出さない</option><option value="all">全部の写真</option><option value="pick">えらんだ写真だけ</option></select></label>
         <label id="mapPhotoSizeWrap" class="hidden">写真の大きさ<select id="mapPhotoSize"><option value="60">小</option><option value="85">中</option><option value="120">大</option></select></label>
+        <label id="mapPhotoScopeWrap" class="hidden" title="「分割図だけ」にすると、全体図には写真を出さず、分割図（画面で分割図を開いたとき・画像・Word の分割図）にだけ出します">写真を出す図<select id="mapPhotoScope"><option value="sheet">分割図だけ</option><option value="all">全部の図</option></select></label>
         <label id="mapPhotoLayoutWrap" class="hidden" title="「地図のふちに並べる」：写真を地図のまわりに並べ、写真の角の番号で、矢印の番号と見くらべます（線でつなぎません）。「撮った場所の近く」：写真を撮った場所の近くに置き、細い線でつなぎます">写真の置き方<select id="mapPhotoLayout"><option value="edge">地図のふちに並べる（線なし）</option><option value="near">撮った場所の近く（線でつなぐ）</option></select></label>
         <datalist id="markColors"><option value="#e60012"><option value="#0050d0"><option value="#00a040"><option value="#ff8c00"><option value="#ffd700"><option value="#9c27b0"><option value="#000000"><option value="#ffffff"></datalist>
           <label title="拡大・縮小するたびに、その表示に合わせて、重なっている矢印は短くし（撮った場所と向きは変えません）、重なっている番号は空いている向きへ回すか、近くの空いている所へ離して引き出し線でつなぎます。Word の全体図・分割図も、図ごとによけます。手で動かした番号はそのままです"><input type="checkbox" id="mapAutoAvoid" checked>矢印と番号の重なりを自動でよける</label>
@@ -853,7 +856,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.68.0';
+const TOOL_VERSION = '1.69.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -1083,7 +1086,7 @@ async function loadFolder(handle, opts = {}) {
           handle: entry, name: entry.name, ext: extOf(entry.name),
           date: ex.date || null, mtime: file.lastModified, gps: ex.gps || null, mm: ex.mm || null,
           lat: st.lat ?? ex.gps?.lat ?? null, lon: st.lon ?? ex.gps?.lon ?? null,
-          dir: st.dir ?? ex.gps?.dir ?? 0, label: st.label ?? null, alen: null, showPhoto: !!st.showPhoto, photoOff: st.photoOff ?? null,
+          dir: st.dir ?? ex.gps?.dir ?? 0, label: st.label ?? null, alen: null, showPhoto: !!st.showPhoto, photoOff: st.photoOff ?? null, photoScale: st.photoScale ?? null,
           use: st.use ?? ((st.inMap ?? true) && (st.inLedger ?? true)), desc: st.desc ?? '', seq: st.seq ?? null,
           rnOn: true, rnCustom: '', thumb: null, sig: `${file.size}-${file.lastModified}`,
         };
@@ -1431,7 +1434,7 @@ function snapshot() {
     pick: pickSet ? [...photos, ...removedPhotos].map(p => p.name) : null,
     sigs: pickedFiles ? [...new Set([...(project.sigs || []), ...photos.map(p => p.sig)])] : undefined, // 写真を見分ける印（大きさと日時）
     photos: { ...otherSaved, ...Object.fromEntries([...photos.map(p => [p, false]), ...removedPhotos.map(p => [p, true])].map(([p, removed]) =>
-      [p.name, { lat: p.lat, lon: p.lon, dir: p.dir, label: p.label, alen: p.alen ?? null, showPhoto: !!p.showPhoto, photoOff: p.photoOff || null, use: p.use, desc: p.desc, seq: p.seq ?? null, ...(removed ? { removed: true } : {}) }])) },
+      [p.name, { lat: p.lat, lon: p.lon, dir: p.dir, label: p.label, alen: p.alen ?? null, showPhoto: !!p.showPhoto, photoOff: p.photoOff || null, photoScale: p.photoScale || null, use: p.use, desc: p.desc, seq: p.seq ?? null, ...(removed ? { removed: true } : {}) }])) },
   };
 }
 let saveTimer = null;
@@ -1777,10 +1780,13 @@ const arrowGap = () => +$('mapArrowGap').value || 0; // 矢印の根元を短く
 // 番号の位置（矢印の根元からのずれ、画面上の px）。動かしていなければ矢印の反対側に置く
 /* ----- 地図に写真を出す（小さな写真を、撮った場所の近くに置き、角に番号を付けて、撮った場所と細い線でつなぐ） ----- */
 const photoMode = () => $('mapPhotos').value;
-const photoShown = p => !!(p && p.use && p.lat != null && p.thumb && (photoMode() === 'all' || (photoMode() === 'pick' && p.showPhoto)));
+let photoFig = 'main'; // 小さな分割図を描いている間は 'mini'
+// 「分割図だけ」のときは、全体図（上の大きい地図で分割図を開いていないとき）には出さない
+const photoFigOk = () => photoFig === 'mini' || $('mapPhotoScope').value === 'all' || sheetIdx > 0;
+const photoShown = p => !!(p && p.use && p.lat != null && p.thumb && (photoMode() === 'all' || (photoMode() === 'pick' && p.showPhoto)) && photoFigOk());
 // 写真の大きさ（画面の px。長い辺が「写真の大きさ」）。f は倍率
 function photoBox(p, f = 1) {
-  const S = +$('mapPhotoSize').value * f, ar = thumbAR.get(p.thumb) || 4 / 3;
+  const S = +$('mapPhotoSize').value * (p.photoScale || 1) * f, ar = thumbAR.get(p.thumb) || 4 / 3;
   return ar >= 1 ? { w: S, h: S / ar } : { w: S * ar, h: S };
 }
 let autoPhotoMain = new Map(); // 自動で決めた写真の置き場所（写真 → { dx, dy }）。今の表示に合わせて作り直す
@@ -1897,12 +1903,14 @@ function photoLeader(p, o, f = 1) {
 // 写真の印（画面と、小さな分割図）。番号は写真の左上の角に、番号の丸と同じ形で
 function photoIconHtml(p, f, mini) {
   const b = photoBox(p, f), ls = 30 * labelScale() * f * 0.85;
-  return `<div class="mphoto${mini ? ' mini' : ''}" style="width:${b.w}px;height:${b.h}px;--pc:${labelColorOf(p)}" title="No.${esc(dispLabel(p))}　ドラッグで動かせます（ダブルクリックで元の位置）">`
-    + `<img src="${p.thumb}" alt="">${labelSvg(dispNo(p), labelScale() * f * 0.85, false, labelColorOf(p)).replace('<svg ', `<svg width="${ls}" height="${ls}" `)}</div>`;
+  return `<div class="mphoto${mini ? ' mini' : ''}" style="width:${b.w}px;height:${b.h}px;--pc:${labelColorOf(p)}" title="No.${esc(dispLabel(p))}　ドラッグで動かせます（ダブルクリックで元の位置）。右下の角をドラッグすると大きさを変えられます">`
+    + `<img src="${p.thumb}" alt="">${labelSvg(dispNo(p), labelScale() * f * 0.85, false, labelColorOf(p)).replace('<svg ', `<svg width="${ls}" height="${ls}" `)}`
+    + (mini ? '' : '<i class="mph-size" title="ドラッグで大きさを変えられます（ダブルクリックで元の大きさ）"></i>') + '</div>';
 }
 function showPhotoUi() {
   $('mapPhotoSizeWrap').classList.toggle('hidden', photoMode() === 'off');
   $('mapPhotoLayoutWrap').classList.toggle('hidden', photoMode() === 'off');
+  $('mapPhotoScopeWrap').classList.toggle('hidden', photoMode() === 'off');
   $('mapList').classList.toggle('photo-pick', photoMode() === 'pick');
 }
 // 番号の丸の中心から、矢印の根元（撮った場所）までの距離（画面の px）。丸が根元の点にちょうど触れる距離
@@ -2635,7 +2643,7 @@ function mapState() {
   // 分割図を表示中でも、保存するのは全体図の表示範囲
   const ov = docxKeep ? docxKeep : sheetIdx && overallView ? overallView : { center: map.getCenter(), zoom: map.getZoom() };
   const c = L.latLng(ov.center);
-  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, overallList, northPos, scalePos, layer: $('mapLayer').value, qmap, photosOnMap: $('mapPhotos').value, photoSize: +$('mapPhotoSize').value, photoLayout: $('mapPhotoLayout').value, bridges: bridgeOn(), bridgeScope: $('bridgeScope').value, bridgeOffsets, bridgeHidden, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), autoAvoid: autoOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, docxOverallSplit: $('docxOverallSplit').value, numMode: $('numMode').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
+  return { center: [c.lat, c.lng], zoom: ov.zoom, scaleAll: docxKeep ? docxKeep.scaleAll : $('scaleAll').value, scaleSheet: autoKeep ? autoKeep.scale : $('scaleSheet').value, sheetList: autoKeep ? autoKeep.list : sheetList, overallList, northPos, scalePos, layer: $('mapLayer').value, qmap, photosOnMap: $('mapPhotos').value, photoSize: +$('mapPhotoSize').value, photoLayout: $('mapPhotoLayout').value, photoScope: $('mapPhotoScope').value, bridges: bridgeOn(), bridgeScope: $('bridgeScope').value, bridgeOffsets, bridgeHidden, bg: bgState, scale: arrowScale(), labelScale: labelScale(), arrowGap: arrowGap(), leader: leaderOn(), autoAvoid: autoOn(), arrowColor: arrowColor(), labelColor: labelColor(), marks: $('docxMarks').value, font: docFont(), fontSize: docSize(), title: titleFmt(), docxMap: $('docxMap').value, docxRows: docxRows(), docxCols: docxCols(), docxSplit: +$('docxSplit').value || 0, docxAutoSheet: $('docxAutoSheet').value, docxOverallSplit: $('docxOverallSplit').value, numMode: $('numMode').value, mapPaper: $('docxMapPaper').value, ledgerPaper: $('docxPaper').value };
 }
 function applyMapState() {
   if (!map) return;
@@ -2653,6 +2661,7 @@ function applyMapState() {
     $('mapPhotos').value = ['all', 'pick'].includes(m.photosOnMap) ? m.photosOnMap : 'off';
     if ([60, 85, 120].includes(m.photoSize)) $('mapPhotoSize').value = String(m.photoSize);
     $('mapPhotoLayout').value = m.photoLayout === 'near' ? 'near' : 'edge';
+    $('mapPhotoScope').value = m.photoScope === 'all' ? 'all' : 'sheet';
     showPhotoUi();
     if (m.labelScale) $('mapLabelScale').value = m.labelScale;
     $('mapArrowGap').value = m.arrowGap || 0;
@@ -3267,6 +3276,7 @@ function autoSheetRects(S) {
 let minis = [], galleryTimer = null;
 function scheduleGallery() { clearTimeout(galleryTimer); galleryTimer = setTimeout(renderGallery, 400); }
 function renderGallery() {
+  photoFig = 'main';
   if (!map || rendering) return;
   $('sheetGallery').classList.toggle('hidden', !sheets.length);
   if (minis.length !== sheets.length) {
@@ -3329,6 +3339,7 @@ function renderGallery() {
     // この小さい図に合わせて重なりをよける（写真や設定、図の範囲が変わっていなければ、前の結果を使う）
     const ak = avoidSig && [sh.center, sh.S, w, mm.getSize().y, f].join() + avoidSig;
     if (m.autoKey !== ak || m.autoPhotos !== photos) { m.auto = ak ? computeAvoid(mm, f) : null; m.autoKey = ak; m.autoPhotos = photos; }
+    photoFig = 'mini';
     { const pb = sheetPrintBounds(i), q1 = mm.latLngToContainerPoint(pb.getNorthWest()), q2 = mm.latLngToContainerPoint(pb.getSouthEast());
       m.autoPhoto = computePhotoPlaces(mm, f, m.auto, { x: q1.x, y: q1.y, w: q2.x - q1.x, h: q2.y - q1.y }); }
     for (const p of byNumber()) {
@@ -3353,6 +3364,7 @@ function renderGallery() {
           icon: L.divIcon({ className: 'pm', html: photoIconHtml(p, f, true), iconSize: [b.w, b.h], iconAnchor: [b.w / 2, b.h / 2] }) }).addTo(m.marks);
       }
     }
+    photoFig = 'main';
     const card = $('galGrid').children[i];
     card.querySelector('.gal-grp-sel').value = sheetGroup(i);
     { const first = byNo().find(p => { const x = subOf(p); return x && x.i === i; }); card.querySelector('.gal-grp-dot').style.background = first ? labelColorOf(first) : 'transparent'; }
@@ -3440,6 +3452,44 @@ function placeLeader(p, lp) {
 }
 // 番号は画面上の距離で矢印からずらしているので、拡大縮小のたびに置き直す
 function placeLabels() { markers.forEach((m, p) => { m.label.setLatLng(labelLatLng(p)); placeLeader(p); placePhoto(p); }); placeRotHandle(); }
+// 写真の右下のつまみをドラッグして、大きさを変える（左上の角は止めたまま。写真ごとの倍率 p.photoScale。0.4〜4 倍）
+function bindPhotoResize(p, m) {
+  const h = m.photo && m.photo.getElement() && m.photo.getElement().querySelector('.mph-size');
+  if (!h || h._bound) return;
+  h._bound = true;
+  h.addEventListener('mousedown', e => {
+    if (e.button) return;
+    e.stopPropagation(); e.preventDefault();
+    select(p, false);
+    const el = m.photo.getElement(), box = el.querySelector('.mphoto'), F = viewF, b0 = photoBox(p, F), s0 = p.photoScale || 1;
+    const c = map.latLngToContainerPoint(m.photo.getLatLng()), left = c.x - b0.w / 2, top = c.y - b0.h / 2;
+    map.dragging.disable();
+    const ratio = ev => {
+      const q = map.mouseEventToContainerPoint(ev);
+      return Math.max(0.4 / s0, Math.min(4 / s0, Math.max((q.x - left) / b0.w, (q.y - top) / b0.h)));
+    };
+    const move = ev => {
+      const k = ratio(ev), w = b0.w * k, hh = b0.h * k;
+      box.style.width = w + 'px'; box.style.height = hh + 'px';
+      // 左上の角を止めて見せる（印のまん中は動かさず、ずらして描く）
+      Object.assign(el.style, { width: w + 'px', height: hh + 'px', marginLeft: -b0.w / 2 + 'px', marginTop: -b0.h / 2 + 'px' });
+    };
+    const up = ev => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+      map.dragging.enable();
+      const k = ratio(ev), a = map.latLngToContainerPoint([p.lat, p.lon]);
+      p.photoScale = Math.round(s0 * k * 100) / 100;
+      if (Math.abs(p.photoScale - 1) < 0.02) p.photoScale = null;
+      // 左上の角はそのままなので、写真のまん中の位置も決め直す（手で置いた位置になる）
+      p.photoOff = { dx: Math.round((left + b0.w * k / 2 - a.x) / F), dy: Math.round((top + b0.h * k / 2 - a.y) / F) };
+      runAuto(); scheduleGallery(); scheduleSave();
+      showMsg('mapMsg', `No.${dispLabel(p)} の写真の大きさを変えました（右下のつまみをダブルクリックで元の大きさ）。`, 'ok');
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  });
+}
 function removePhotoMarker(m) {
   if (m.photo) { map.removeLayer(m.photo); m.photo = null; }
   if (m.pline) { m.pline.forEach(x => map.removeLayer(x)); m.pline = null; }
@@ -3448,7 +3498,8 @@ function removePhotoMarker(m) {
 function placePhoto(p, c) {
   const m = markers.get(p);
   if (!m || !map) return;
-  if (!photoShown(p)) return removePhotoMarker(m);
+  // 分割図を見ているときは、その分割図に入る写真だけ（外の写真は印刷されないので出さない）
+  if (!photoShown(p) || (sheetIdx > 0 && sheets[sheetIdx - 1] && !sheetPrintBounds(sheetIdx - 1).contains([p.lat, p.lon]))) return removePhotoMarker(m);
   const a = map.latLngToContainerPoint([p.lat, p.lon]), F = viewF, o = c ? { dx: (c.x - a.x) / F, dy: (c.y - a.y) / F } : photoOffset(p);
   if (!m.photo) {
     const b = photoBox(p, F);
@@ -3463,12 +3514,18 @@ function placePhoto(p, c) {
       scheduleSave();
       showMsg('mapMsg', `No.${dispLabel(p)} の写真を動かしました（ダブルクリックで元の位置に戻ります）。`, 'ok');
     });
-    m.photo.on('dblclick', e => { L.DomEvent.stop(e); if (!p.photoOff) return; p.photoOff = null; scheduleSave(); runAuto(); });
+    m.photo.on('dblclick', e => {
+      L.DomEvent.stop(e);
+      if (e.originalEvent && e.originalEvent.target.closest('.mph-size')) { if (!p.photoScale) return; p.photoScale = null; }
+      else { if (!p.photoOff) return; p.photoOff = null; }
+      scheduleSave(); runAuto(); scheduleGallery();
+    });
   } else if (!c) {
     m.photo.setLatLng(map.containerPointToLatLng([a.x + o.dx * F, a.y + o.dy * F]));
     const b = photoBox(p, F);
     setIconInPlace(m.photo, L.divIcon({ className: 'pm', html: photoIconHtml(p, F), iconSize: [b.w, b.h], iconAnchor: [b.w / 2, b.h / 2] }));
   }
+  bindPhotoResize(p, m);
   // 撮った場所と写真をつなぐ細い線
   const g = photoLeader(p, o, F);
   if (!g) { if (m.pline) { m.pline.forEach(x => map.removeLayer(x)); m.pline = null; } return; }
@@ -3714,6 +3771,10 @@ $('mapPhotos').addEventListener('change', () => {
   showPhotoUi();
   runAuto(); scheduleGallery(); scheduleSave();
   if (photoMode() === 'pick' && !photos.some(p => p.showPhoto)) showMsg('mapMsg', '右の一覧で、地図に出したい写真の「地図に写真」にチェックを入れてください。', 'warn');
+});
+$('mapPhotoScope').addEventListener('change', () => {
+  runAuto(); scheduleGallery(); scheduleSave();
+  if ($('mapPhotoScope').value === 'sheet' && !sheetIdx) showMsg('mapMsg', '写真は分割図にだけ出します（全体図には出しません）。分割図を開くと出ます。', 'ok');
 });
 $('mapPhotoSize').addEventListener('change', () => { runAuto(); scheduleGallery(); scheduleSave(); });
 $('mapPhotoLayout').addEventListener('change', () => { photos.forEach(p => { p.photoOff = null; }); runAuto(); scheduleGallery(); scheduleSave(); }); // 置き方を変えたら、手で動かした位置は使わない
@@ -7117,7 +7178,7 @@ function docState() {
   if (m) { const { center, zoom, bg, ...rest } = m; mapPart = rest; }
   return {
     photos: [...photos.map(p => [p, false]), ...removedPhotos.map(p => [p, true])]
-      .map(([p, removed]) => [p.name, p.lat, p.lon, p.dir, p.label ? [p.label.dx, p.label.dy] : null, p.use, p.desc, p.seq ?? null, removed, p.alen ?? null, !!p.showPhoto, p.photoOff ? [p.photoOff.dx, p.photoOff.dy] : null]),
+      .map(([p, removed]) => [p.name, p.lat, p.lon, p.dir, p.label ? [p.label.dx, p.label.dy] : null, p.use, p.desc, p.seq ?? null, removed, p.alen ?? null, !!p.showPhoto, p.photoOff ? [p.photoOff.dx, p.photoOff.dy] : null, p.photoScale || null]),
     map: mapPart,
     gis: gisLayers.map(Lr => { gisKeep.set(Lr.id, Lr); return { id: Lr.id, style: Lr.style, crs: Lr.crs, guess: !!Lr.guess, note: Lr.note || '' }; }),
     bg: bgDoc && bgState ? { doc: bgDoc._hid || (bgDoc._hid = ++bgDocSeq), st: bgState } : null,
@@ -7171,11 +7232,11 @@ function applyDocState(st) {
   try {
     // 写真
     const all = [...photos, ...removedPhotos], byName = new Map(all.map(p => [p.name, p])), out = new Set();
-    for (const [name, lat, lon, d, label, use, desc, seq, removed, alen, showPhoto, photoOff] of st.photos) {
+    for (const [name, lat, lon, d, label, use, desc, seq, removed, alen, showPhoto, photoOff, photoScale] of st.photos) {
       const p = byName.get(name);
       if (!p) continue;
       Object.assign(p, { lat, lon, dir: d, label: label ? { dx: label[0], dy: label[1] } : null, alen: alen ?? null, use, desc, seq,
-        showPhoto: !!showPhoto, photoOff: photoOff ? { dx: photoOff[0], dy: photoOff[1] } : null });
+        showPhoto: !!showPhoto, photoOff: photoOff ? { dx: photoOff[0], dy: photoOff[1] } : null, photoScale: photoScale || null });
       if (removed) out.add(p);
     }
     photos = all.filter(p => !out.has(p));
@@ -7205,6 +7266,7 @@ function applyDocState(st) {
       $('mapPhotos').value = ['all', 'pick'].includes(m.photosOnMap) ? m.photosOnMap : 'off';
       if ([60, 85, 120].includes(m.photoSize)) $('mapPhotoSize').value = String(m.photoSize);
       $('mapPhotoLayout').value = m.photoLayout === 'near' ? 'near' : 'edge';
+      $('mapPhotoScope').value = m.photoScope === 'all' ? 'all' : 'sheet';
       showPhotoUi();
       $('mapScale').value = m.scale; $('mapLabelScale').value = m.labelScale; $('mapArrowGap').value = m.arrowGap || 0; $('mapLeader').checked = m.leader !== false; $('mapAutoAvoid').checked = m.autoAvoid !== false; showArrowGap();
       $('mapArrowColor').value = m.arrowColor; $('mapLabelColor').value = m.labelColor;
