@@ -1791,6 +1791,11 @@ function edgePhotoPlaces(m, f, area) {
   // あける所：方位記号（右上）と、地図の中に出すスケールバー（左下。分割図はスケールバーを図の外に出すのであけない）
   const np = northPx({ x: A.w, y: A.h }), keep = [{ x0: A.x + np.x - 34 * f, y0: A.y + np.y - 34 * f, x1: A.x + np.x + 34 * f, y1: A.y + np.y + 40 * f }];
   if (!area) { const sp = scalePx({ x: A.w, y: A.h }); keep.push({ x0: A.x + sp.left, y0: A.y + sp.bottom - 62, x1: A.x + sp.left + 210, y1: A.y + sp.bottom }); }
+  // 手で動かした写真の所もあける
+  for (const p of byNumber().filter(q => photoShown(q) && q.photoOff)) {
+    const pt = m.latLngToContainerPoint([p.lat, p.lon]), b = photoBox(p, f), cx = pt.x + p.photoOff.dx * f, cy = pt.y + p.photoOff.dy * f;
+    keep.push({ x0: cx - b.w / 2 - 2 * f, y0: cy - b.h / 2 - 2 * f, x1: cx + b.w / 2 + 2 * f, y1: cy + b.h / 2 + 2 * f });
+  }
   const free = (cx, cy) => !keep.some(r => cx + cw / 2 > r.x0 && cx - cw / 2 < r.x1 && cy + ch / 2 > r.y0 && cy - ch / 2 < r.y1);
   const slots = [];
   for (let ring = 0; ring < 3 && slots.length < list.length; ring++) {
@@ -3894,7 +3899,7 @@ async function renderMapCanvas(withMarks = true, opts = {}) {
     if (img) ctx.drawImage(img, pt.x * k - as / 2, pt.y * k - as / 2, as, as);
   }
   // 写真（撮った場所と細い線でつなぎ、左上の角に番号）
-  for (const p of shown.filter(photoShown)) {
+  for (const p of opts.noPhotos ? [] : shown.filter(photoShown)) {
     const pt = map.latLngToContainerPoint([p.lat, p.lon]), o = photoOffset(p), b = photoBox(p), g = photoLeader(p, o), lw = leaderW();
     if (g) {
       ctx.save(); ctx.lineCap = 'round';
@@ -7385,13 +7390,6 @@ function lineChild(o, cx, cy, flipH, flipV, lineW, color, head, id, name) {
     `<a:ln w="${Math.round(lineW)}"><a:solidFill><a:srgbClr val="${color.slice(1).toUpperCase()}"/></a:solidFill>${head ? '<a:tailEnd type="triangle" w="med" len="med"/>' : ''}</a:ln>` +
     `</wps:spPr><wps:bodyPr/></wps:wsp>`;
 }
-// 写真の白いふちと色の枠（白で塗った四角に、色の線）
-function rectChild(o, cx, cy, color, lineW, id, name) {
-  return `<wps:wsp><wps:cNvPr id="${id}" name="${xml(name)}"/><wps:cNvSpPr/><wps:spPr>` +
-    `<a:xfrm><a:off x="${o.x}" y="${o.y}"/><a:ext cx="${Math.round(cx)}" cy="${Math.round(cy)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>` +
-    `<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="${Math.round(lineW)}"><a:solidFill><a:srgbClr val="${color.slice(1).toUpperCase()}"/></a:solidFill></a:ln>` +
-    `</wps:spPr><wps:bodyPr/></wps:wsp>`;
-}
 function dotChild(o, d, lineW, color, id, name) {
   return `<wps:wsp><wps:cNvPr id="${id}" name="${xml(name)}"/><wps:cNvSpPr/><wps:spPr>` +
     `<a:xfrm><a:off x="${o.x}" y="${o.y}"/><a:ext cx="${Math.round(d)}" cy="${Math.round(d)}"/></a:xfrm><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>` +
@@ -7421,7 +7419,8 @@ async function buildDocx(pages, entries, layout = { rows: 3, cols: 1, plan: PAPE
   // 分割図を描いた範囲で切り出したときは、縮尺をそろえるため、紙の横幅より小さく入れる
   let mw = Math.round(PP.mapW * Math.min(1, mapImg.frac || 1)), mh = Math.round(mw * mapImg.h / mapImg.w);
   if (mh > PP.mapH) { mh = PP.mapH; mw = Math.round(mh * mapImg.w / mapImg.h); }
-  if (!marks.length) {
+  const pics = pg.photos || [];
+  if (!marks.length && !pics.length) {
     body += `<w:p><w:pPr>${brk}<w:jc w:val="center"/></w:pPr><w:r>${drawingXml(mapId, mw * TW, mh * TW, mapDoc, pg.caption)}</w:r></w:p>`;
   } else {
     // 地図と矢印・番号を 1 つのグループにして、余白の上端・左右中央に置く（Word で地図を動かしても、矢印と番号がずれずに付いてくる。
@@ -7455,21 +7454,18 @@ async function buildDocx(pages, entries, layout = { rows: 3, cols: 1, plan: PAPE
       zip.file(`word/media/label${pi + 1}_${i + 1}.png`, m.labelPng);
       rels.push(`<Relationship Id="${lid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/label${pi + 1}_${i + 1}.png"/>`);
       tops.push({ x: l.x - size / 2, y: l.y - size / 2, cx: size, cy: size, xml: o => picChild(lid, o, size, size, id0 + i * 4 + 3, `番号 No.${m.no}`) });
-      // 写真：撮った場所から写真までの細い線、白いふちの写真、左上の角に番号
-      if (m.photo) {
-        const ph = m.photo, pid = `rIdT${pi}_${i}`, pw = ph.w * mw * TW, phh = ph.h * mw * TW, c0 = pt(ph.cx, ph.cy), bw2 = 2 * u;
-        zip.file(`word/media/thumb${pi + 1}_${i + 1}.jpeg`, ph.blob);
-        rels.push(`<Relationship Id="${pid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/thumb${pi + 1}_${i + 1}.jpeg"/>`);
-        if (ph.lead) {
-          const q1 = pt(ph.lead.x1, ph.lead.y1), q2 = pt(ph.lead.x2, ph.lead.y2);
-          const lx = Math.min(q1.x, q2.x), ly = Math.min(q1.y, q2.y), lw2 = Math.abs(q2.x - q1.x), lh = Math.abs(q2.y - q1.y);
-          photoKids.push({ x: lx, y: ly, cx: lw2, cy: lh, xml: o => lineChild(o, lw2, lh, q2.x < q1.x, q2.y < q1.y, ph.lw * mw * TW, ph.color, false, 3000000 + pi * 10000 + i * 3, `写真の線 No.${m.no}`) });
-        }
-        photoKids.push({ x: c0.x - pw / 2 - bw2, y: c0.y - phh / 2 - bw2, cx: pw + 2 * bw2, cy: phh + 2 * bw2, xml: o => rectChild(o, pw + 2 * bw2, phh + 2 * bw2, ph.color, 1.5 * u, 3000000 + pi * 10000 + i * 3 + 1, `写真の枠 No.${m.no}`) });
-        photoKids.push({ x: c0.x - pw / 2, y: c0.y - phh / 2, cx: pw, cy: phh, xml: o => picChild(pid, o, pw, phh, 3000000 + pi * 10000 + i * 3 + 2, `写真 No.${m.no}`) });
-        const s2 = size * 0.85;
-        tops.push({ x: c0.x - pw / 2 - s2 * 0.45, y: c0.y - phh / 2 - s2 * 0.45, cx: s2, cy: s2, xml: o => picChild(lid, o, s2, s2, 4000000 + pi * 10000 + i, `写真の番号 No.${m.no}`) });
+    });
+    // 写真：写真・枠・番号をまとめた 1 枚の絵（Word でつかんで動かし、角をドラッグして大きさを変えられる）。近くに置くときは、撮った場所からの線も
+    pics.forEach((ph, j) => {
+      const pid = `rIdT${pi}_${j}`, q = pt(ph.x, ph.y), w = ph.w * mw * TW, h = ph.h * mw * TW;
+      zip.file(`word/media/photo_map${pi + 1}_${j + 1}.png`, ph.blob);
+      rels.push(`<Relationship Id="${pid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/photo_map${pi + 1}_${j + 1}.png"/>`);
+      if (ph.lead) {
+        const q1 = pt(ph.lead.x1, ph.lead.y1), q2 = pt(ph.lead.x2, ph.lead.y2);
+        const lx = Math.min(q1.x, q2.x), ly = Math.min(q1.y, q2.y), lw2 = Math.abs(q2.x - q1.x), lh = Math.abs(q2.y - q1.y);
+        photoKids.push({ x: lx, y: ly, cx: lw2, cy: lh, xml: o => lineChild(o, lw2, lh, q2.x < q1.x, q2.y < q1.y, ph.lw * mw * TW, ph.color, false, 3000000 + pi * 10000 + j * 2, `写真の線 No.${ph.no}`) });
       }
+      photoKids.push({ x: q.x, y: q.y, cx: w, cy: h, xml: o => picChild(pid, o, w, h, 3000000 + pi * 10000 + j * 2 + 1, `写真 No.${ph.no}`) });
     });
     kids.push(...photoKids, ...tops);
     const gx = Math.min(...kids.map(k => k.x)), gy = Math.min(...kids.map(k => k.y));
@@ -7578,13 +7574,29 @@ async function labelPng(no, color) {
   return canvasBlob(c, 'image/png');
 }
 // 今表示している図の位置図を 1 枚作る
-async function renderFigurePage(asShapes, caption, key) {
+// 地図に出す写真を、白いふち・色の枠・左上の番号ごと 1 枚の絵（PNG）にする（Word で 1 つの絵として動かし、大きさを変えられるように）。
+// b は写真の大きさ（画面の px）。返す ox・oy は、絵の左上から写真の左上までのずれ、W・H は絵の大きさ（どちらも画面の px）
+async function photoComposite(p, b) {
+  const ls = 30 * labelScale() * 0.85, pad = ls * 0.45 + 3, W = b.w + pad + 3, H = b.h + pad + 3, s = Math.max(3, 360 / Math.max(b.w, b.h));
+  const c = document.createElement('canvas');
+  c.width = Math.round(W * s); c.height = Math.round(H * s);
+  const ctx = c.getContext('2d');
+  ctx.scale(s, s);
+  ctx.fillStyle = '#fff'; ctx.fillRect(pad - 2, pad - 2, b.w + 4, b.h + 4);
+  const im = await loadImg(p.thumb);
+  if (im) ctx.drawImage(im, pad, pad, b.w, b.h);
+  ctx.strokeStyle = labelColorOf(p); ctx.lineWidth = 1.5; ctx.strokeRect(pad - 2.5, pad - 2.5, b.w + 5, b.h + 5);
+  const nimg = await loadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(labelSvg(dispNo(p), 8, false, labelColorOf(p))));
+  if (nimg) ctx.drawImage(nimg, pad - ls * 0.45, pad - ls * 0.45, ls, ls);
+  return { blob: await canvasBlob(c, 'image/png'), ox: pad, oy: pad, W, H };
+}
+async function renderFigurePage(asShapes, caption, key, photoShapes = false) {
   // 全体図には、分割図の範囲を黒い枠と番号で入れる
   // 分割図は、描いた範囲だけを切り出す（縮尺はそのままなので、Word では紙の横幅より小さく入る）
   const size = map.getSize(), crop = sheetCropBox(), box = crop || { x: 0, y: 0, w: size.x, h: size.y };
   // 分割図があるときの全体図は、矢印と番号を入れず、分割図の範囲と番号だけの図にする（矢印と番号は分割図に入れる）
   const marksOn = !(sheetIdx === 0 && sheets.length);
-  const mc = await renderMapCanvas(!asShapes && marksOn, { scale: figScale(), rects: sheetIdx === 0 ? sheetRects() : [], crop });
+  const mc = await renderMapCanvas(!asShapes && marksOn, { scale: figScale(), rects: sheetIdx === 0 ? sheetRects() : [], crop, noPhotos: photoShapes });
   // 図形で入れるときは、画面上の位置と大きさを、図（切り出した四角）の横幅に対する割合で渡す
   const marks = [], W = box.w, X = v => (v - box.x) / W, Y = v => (v - box.y) / W;
   if (asShapes && marksOn) for (const p of byNumber().filter(q => q.lat != null)) {
@@ -7593,11 +7605,15 @@ async function renderFigurePage(asShapes, caption, key) {
     marks.push({ no: dispLabel(p), dir: norm360(p.dir), gap: arrowGap(), alen: arrowLen(p), ax: X(pt.x), ay: Y(pt.y), lx: X(pt.x + o.dx), ly: Y(pt.y + o.dy),
       as: arrowScale() / W, ls: labelScale() / W, labelPng: await labelPng(dispNo(p), labelColorOf(p)), color: labelColorOf(p),
       leader: g && { x1: X(pt.x + g.x1), y1: Y(pt.y + g.y1), x2: X(pt.x + g.x2), y2: Y(pt.y + g.y2), w: leaderW().line / W } });
-    if (photoShown(p)) { // 写真（四角のまん中・大きさ、撮った場所からの線）
-      const po = photoOffset(p), b = photoBox(p), pg = photoLeader(p, po);
-      marks[marks.length - 1].photo = { cx: X(pt.x + po.dx), cy: Y(pt.y + po.dy), w: b.w / W, h: b.h / W, color: labelColorOf(p), lw: leaderW().line / W,
-        blob: await (await fetch(p.thumb)).blob(), lead: pg && { x1: X(pt.x + pg.x1), y1: Y(pt.y + pg.y1), x2: X(pt.x + pg.x2), y2: Y(pt.y + pg.y2) } };
-    }
+  }
+  // 地図に出す写真：Word では、地図の画像に入れず、写真ごとに動かせる絵にする（撮った場所の近くに置くときは、つなぐ線も）
+  const photoPics = [];
+  if (photoShapes && marksOn) for (const p of byNumber().filter(photoShown)) {
+    const pt = map.latLngToContainerPoint([p.lat, p.lon]);
+    if (pt.x < box.x || pt.y < box.y || pt.x > box.x + box.w || pt.y > box.y + box.h) continue;
+    const po = photoOffset(p), b = photoBox(p), pc = await photoComposite(p, b), pl = photoLeader(p, po);
+    photoPics.push({ no: dispLabel(p), blob: pc.blob, x: X(pt.x + po.dx - b.w / 2 - pc.ox), y: Y(pt.y + po.dy - b.h / 2 - pc.oy), w: pc.W / W, h: pc.H / W,
+      color: labelColorOf(p), lw: leaderW().line / W, lead: pl && { x1: X(pt.x + pl.x1), y1: Y(pt.y + pl.y1), x2: X(pt.x + pl.x2), y2: Y(pt.y + pl.y2) } });
   }
   // 見る窓で番号をつかむための位置（画像の px）。写真の番号の丸と、全体図の分割図の番号の札
   const k = mc.hits ? mc.hits.k : 1, hits = { k, box, labels: [], tags: [], fig: key };
@@ -7607,7 +7623,7 @@ async function renderFigurePage(asShapes, caption, key) {
     hits.labels.push({ p, x: (pt.x + o.dx - box.x) * k, y: (pt.y + o.dy - box.y) * k, rx: (pt.x - box.x) * k, ry: (pt.y - box.y) * k, r: 12.5 * labelScale() * k, o: { dx: o.dx, dy: o.dy } });
   }
   if (mc.hits && !autoKeep) hits.tags = mc.hits.tags.map(t => ({ ...t, X: (t.x - box.x) * k, Y: (t.y - box.y) * k, W: t.w * k, H: t.h * k }));
-  return { img: { blob: await canvasBlob(mc, 'image/png'), w: mc.width, h: mc.height, frac: box.w / size.x }, marks, caption, credit: mapCredit(), hits };
+  return { img: { blob: await canvasBlob(mc, 'image/png'), w: mc.width, h: mc.height, frac: box.w / size.x }, marks, photos: photoPics, caption, credit: mapCredit(), hits };
 }
 // 分割図を描いていないときに、Word に入れる分割図を自動で決める（全体図を表示した状態で呼ぶ）。
 // 全体図で矢印と番号が詰まっている（近すぎる写真がある）か、全体図の外に写真があるときだけ、
@@ -7789,7 +7805,7 @@ async function makeMapPages(progress, opts = {}) {
       showFigure(f.idx);
       if (f.view) map.setView(f.view, zoomForScale(parts.S, f.view[0]), { animate: false }); // 分けた全体図の 1 枚
       overallCropB = f.crop || null; // 自分で囲んだ全体図は、囲んだ範囲だけを切り出す
-      try { pages.push(await renderFigurePage(asShapes, f.caption, f.key)); } finally { overallCropB = null; }
+      try { pages.push(await renderFigurePage(asShapes, f.caption, f.key, !opts.preview)); } finally { overallCropB = null; }
     }
   } finally {
     if (autoKeep) {
