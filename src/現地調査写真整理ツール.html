@@ -150,6 +150,10 @@
   .gal-btns { display: flex; gap: 6px; flex-wrap: wrap; }
   .gal-title { display: flex; align-items: center; gap: 6px; color: var(--text); font-weight: 700; font-size: 14px; white-space: nowrap; }
   .gal-title input { flex: 1; min-width: 0; margin: 0; padding: 4px 8px; font-weight: 400; }
+  .gal-row { display: flex; gap: 8px; align-items: center; }
+  .gal-row .gal-title { flex: 1; min-width: 0; }
+  .gal-order { display: flex; align-items: center; gap: 4px; color: var(--text); font-weight: 700; font-size: 14px; white-space: nowrap; }
+  .gal-order select { width: auto; margin: 0; padding: 3px 6px; }
   .mphoto { position: relative; box-sizing: border-box; border: 2px solid #fff; outline: 1.5px solid var(--pc, #e60012); background: #fff; cursor: move; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
   .mphoto img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
   .mphoto svg { position: absolute; left: 0; top: 0; transform: translate(-45%, -45%); pointer-events: none; }
@@ -613,7 +617,7 @@
           <button id="overlayReset" title="方位記号とスケールバーを、最初の位置に戻します">方位・スケールを戻す</button>
           <span class="pos-order" title="写真の場所をもとに、番号を 1 から振り直します（ファイル名は変えません。Ctrl+Z で戻せます）"><select class="pos-order-mode">
             <option value="route-n">道や川に沿って（北か西の端から）</option><option value="route-s">道や川に沿って（南か東の端から）</option>
-            <option value="river-up">川の下流から上流へ（地図の川で）</option><option value="river-down">川の上流から下流へ（地図の川で）</option>
+            <option value="sheet">分割図の順に（分割図 1 の写真から）</option><option value="river-up">川の下流から上流へ（地図の川で）</option><option value="river-down">川の上流から下流へ（地図の川で）</option>
             <option value="ns">北から南へ</option><option value="sn">南から北へ</option><option value="we">西から東へ</option><option value="ew">東から西へ</option>
           </select><button class="pos-order-go">位置の順に番号を振る</button></span>
           <button class="order-reset hidden">番号をファイル名の順に戻す</button>
@@ -731,7 +735,7 @@
         <span id="ledgerCount" class="muted"></span>
         <span class="pos-order" title="写真の場所をもとに、番号を 1 から振り直します（ファイル名は変えません。Ctrl+Z で戻せます）"><select class="pos-order-mode">
             <option value="route-n">道や川に沿って（北か西の端から）</option><option value="route-s">道や川に沿って（南か東の端から）</option>
-            <option value="river-up">川の下流から上流へ（地図の川で）</option><option value="river-down">川の上流から下流へ（地図の川で）</option>
+            <option value="sheet">分割図の順に（分割図 1 の写真から）</option><option value="river-up">川の下流から上流へ（地図の川で）</option><option value="river-down">川の上流から下流へ（地図の川で）</option>
             <option value="ns">北から南へ</option><option value="sn">南から北へ</option><option value="we">西から東へ</option><option value="ew">東から西へ</option>
           </select><button class="pos-order-go">位置の順に番号を振る</button></span>
         <button class="order-reset hidden">番号をファイル名の順に戻す</button>
@@ -3204,6 +3208,25 @@ function deleteOverall(i) {
   showMsg('mapMsg', overallList.length ? '全体図の範囲を消しました（Ctrl+Z で戻せます）。番号は 1 から振り直しました。'
     : '全体図の範囲を消しました（Ctrl+Z で戻せます）。Word の全体図は、また自動で決めます。', 'ok');
 }
+// 分割図の順番を変える（i 番目を to 番目へ。ほかは 1 つずつずれる）。写真の番号も分割図の順に振り直す
+function moveSheet(i, to) {
+  if (i === to || !sheetList[i] || to < 0 || to >= sheetList.length) return;
+  const viewing = sheetIdx ? sheetList[sheetIdx - 1] : null;
+  const [it] = sheetList.splice(i, 1);
+  sheetList.splice(to, 0, it);
+  minis.forEach(m => m.map.remove()); minis = []; $('galGrid').innerHTML = ''; // 一覧を作り直す（名前や順番の欄も）
+  refreshSheets();
+  if (viewing) showFigure(sheetList.indexOf(viewing) + 1);
+  const name = (it.title || '').trim() ? `「${it.title.trim()}」` : '';
+  // 通し番号のときは、写真の番号（矢印）も分割図の順にする（分割図ごと・まとまりごとのときは、もう分割図の順）
+  if ($('numMode').value === 'all') {
+    orderByPosition('sheet');
+    showMsg('mapMsg', `分割図${name}を ${to + 1} 番目にしました。写真の番号も、分割図 1 の写真から順に振り直しました（Ctrl+Z で戻せます）。`, 'ok');
+  } else {
+    scheduleSave();
+    showMsg('mapMsg', `分割図${name}を ${to + 1} 番目にしました（Ctrl+Z で戻せます）。`, 'ok');
+  }
+}
 // 分割図を 1 つ消す（地図の四角の右上の ×、または下の一覧の「削除」）。Ctrl+Z で戻せる
 function deleteSheet(i) {
   if (!sheetList[i] || !confirm(`分割図「${sheetTitle(i)}」を消します。よろしいですか？（Ctrl+Z で戻せます）`)) return;
@@ -3432,7 +3455,8 @@ function renderGallery() {
     sheets.forEach((sh, i) => {
       const card = document.createElement('div');
       card.className = 'gal-card';
-      card.innerHTML = `<label class="gal-title">名前<input type="text" class="gal-name" placeholder="${i + 1}"></label>`
+      card.innerHTML = `<div class="gal-row"><label class="gal-order" title="分割図の順番（番号）を変えます。ほかの分割図は 1 つずつずれます。写真の番号も、分割図の順に振り直します（Ctrl+Z で戻せます）">順番<select class="gal-order-sel">${sheets.map((_, k) => `<option value="${k}">${k + 1}</option>`).join('')}</select></label>`
+        + `<label class="gal-title">名前<input type="text" class="gal-name" placeholder="${i + 1}"></label></div>`
         + `<label class="gal-grp" title="同じまとまりの分割図は、続けて 1 から通し番号にします（「番号の振り方」が「分割図のまとまりごとに 1 から」のとき）">まとまり<select class="gal-grp-sel">${GROUPS.map(g => `<option>${g}</option>`).join('')}</select><i class="gal-grp-dot"></i></label>`
         + `<div class="sub gal-info"></div><div class="gal-map"></div>
         <div class="gal-btns"><button class="small gal-open">大きく表示して直す</button><button class="small gal-del">削除</button></div>`;
@@ -3456,6 +3480,9 @@ function renderGallery() {
       minis.push({ map: mm, layerKey: null, layer: null, marks: L.layerGroup().addTo(mm), frame: null, gis: null, gisKey: null });
       card.querySelector('.gal-open').onclick = () => { showFigure(i + 1); $('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
       card.querySelector('.gal-del').onclick = () => deleteSheet(i);
+      const ord = card.querySelector('.gal-order-sel');
+      ord.value = String(i);
+      ord.addEventListener('change', () => moveSheet(i, +ord.value));
     });
   }
   const avoidSig = autoOn() ? byNumber().map(p => [p.no, p.lat, p.lon, p.dir, p.label ? p.label.dx + ':' + p.label.dy : '', p.alen || ''].join()).join(';') + '|' + [arrowScale(), labelScale(), arrowGap(), leaderOn(), planPaper().name].join() : '';
@@ -7209,6 +7236,12 @@ async function orderByPosition(mode, progress = () => {}) {
     if (r.error) return r;
     order = mode === 'river-up' ? r.order : r.order.reverse();
     info = r.info;
+  } else if (mode === 'sheet') {
+    // 分割図の順：分割図 1 の写真、分割図 2 の写真…（分割図の中は今の番号の順。どの分割図にも入らない写真は最後）
+    if (!sheets.length) return { error: '分割図がありません。先に「縮尺・分割図」で分割図を描いてください。' };
+    const boxes = sheets.map((sh, k) => sheetPrintBounds(k));
+    const key = p => { const k = boxes.findIndex(b => b.contains([p.lat, p.lon])); return k < 0 ? 1e9 : k; };
+    order = geo.map(p => [key(p), p]).sort((a, b) => a[0] - b[0] || a[1].no - b[1].no).map(x => x[1]);
   } else if (mode === 'route-n' || mode === 'route-s') {
     order = routeOrder(pts).map(i => geo[i]);
     // 始まりを決める：南北に長ければ北（南）の端、東西に長ければ西（東）の端から
