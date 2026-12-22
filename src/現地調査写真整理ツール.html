@@ -445,6 +445,8 @@
     <h1>現地調査写真整理ツール <span id="toolVer" class="sub"></span></h1>
     <button class="primary" id="pick">フォルダを選ぶ</button>
     <button id="pickFiles" title="使う写真を 1 枚ずつ選びます（Ctrl キーを押しながらクリックすると何枚でも選べます）。フォルダを選ぶ必要はありません">写真を選ぶ</button>
+    <button id="workSave" disabled title="今の作業（写真の位置・向き・説明・番号、地図の設定、分割図、重ねた図形・背景図など）を 1 つのファイル（作業ファイル）に保存します。閉じてしまっても、ほかの人のパソコンでも、「作業を開く」でこのファイルを開いて写真を選べば、続きから作業できます">作業を保存</button>
+    <button id="workOpen" title="「作業を保存」で保存したファイルを開いて、続きから作業します（ほかの人が保存したファイルでも開けます）。開いたあと、写真のフォルダ（または写真）を選びます">作業を開く</button>
     <span class="folder muted"><span id="folderName">フォルダか写真を選んでください</span>
       <span id="pickTools" class="hidden"><button class="small" id="pickAdd">写真を追加</button> <button class="small" id="pickAll">フォルダの写真をすべて使う</button></span>
       <button class="small hidden" id="restoreRemoved">外した写真を戻す</button></span>
@@ -984,6 +986,12 @@ async function loadFolder(handle, opts = {}) {
     } else if (!pickedFiles && IMG_EXTS.includes(extOf(entry.name).toLowerCase())) entries.push(entry);
   }
   if (pickedFiles) entries.push(...pickedFiles); // フォルダを選ばずに選んだ写真
+  if (pendingWork) { // 「作業を開く」で開いた作業ファイルの内容を、このフォルダ（作業場所）に入れる
+    const w = pendingWork;
+    pendingWork = null;
+    const r = await restoreWork(w, entries, !!project.photos && Object.keys(project.photos).length > 0);
+    if (r) { project = r.project; gisData = r.gis; if (r.bg) bgHandle = r.bg; workNote = r.note; }
+  }
   const saved = project.photos || {};
   const pick = pickedFiles ? new Set(pickedFiles.map(f => f.name)) : 'pick' in opts ? opts.pick : (Array.isArray(project.pick) ? new Set(project.pick) : null);
   const all = entries.length;
@@ -1037,6 +1045,7 @@ async function loadFolder(handle, opts = {}) {
   assignNumbers();
   rnSortItems();
   ready = true;
+  $('workSave').disabled = !photos.length;
   setStatus('');
   renderRename();
   applyMapState();
@@ -1045,7 +1054,8 @@ async function loadFolder(handle, opts = {}) {
   renderLedger();
   if (applyGisData(gisData)) await saveGis();
   await restoreBg(bgHandle);
-  if ('pick' in opts) await saveProject(); // 選んだ写真を覚えておく
+  if ('pick' in opts || workNote) await saveProject(); // 選んだ写真を覚えておく
+  if (workNote) { setStatus(workNote, 'ok'); workNote = ''; }
   await refreshFolderNames();
   renderRenumberNotice();
   histReset(); // 元に戻すのは、フォルダを開いたあとの操作だけ
@@ -1375,6 +1385,98 @@ function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveProject, 800);
 }
+/* ----- 作業ファイル（作業を 1 つのファイルに保存し、閉じたあとやほかのパソコンでも、続きから開く） ----- */
+let pendingWork = null, workNote = '';
+const WORK_KIND = '現地調査写真整理ツール_作業ファイル';
+const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = t => { const s = atob(t), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+async function saveWorkFile() {
+  if (!dir || !photos.length) return setStatus('先に写真を読み込んでください。', 'warn');
+  await saveProject();
+  if (gisSaveTimer) await saveGis();
+  setStatus('作業ファイルを作っています…');
+  // 写真を見分ける印（大きさと日時）。写真の名前が変わっていても、この印で見つける
+  const sigs = {};
+  for (const p of [...photos, ...removedPhotos]) sigs[p.name] = p.sig;
+  let bg = null;
+  for await (const e of dir.values()) if (e.kind === 'file' && isBgFile(e.name)) {
+    const file = await e.getFile();
+    if (file.size <= 80 * 1024 * 1024) bg = { name: e.name, data: b64(await file.arrayBuffer()) };
+  }
+  const data = { app: '現地調査写真整理ツール', kind: WORK_KIND, version: 1, savedAt: new Date().toISOString(), tool: TOOL_VERSION,
+    folder: pickedFiles ? '' : dir.name, filesOnly: !!pickedFiles, count: photos.length, project: snapshot(), sigs,
+    gis: { app: '現地調査写真整理ツール', kind: 'gis', version: 1, layers: gisLayers.map(({ id, name, crs, prjCrs, guess, note, style, feats }) => ({ id, name, crs, prjCrs, guess, note, style, feats })) }, bg };
+  const name = `写真整理_作業_${stamp()}.json`, blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  if (window.showSaveFilePicker) {
+    let h;
+    const start = pickedFiles ? pickedFiles[0] : dir.name && !dir.name.startsWith('作業_') ? dir : undefined;
+    try { h = await window.showSaveFilePicker({ suggestedName: name, id: 'work', ...(start ? { startIn: start } : {}), types: [{ description: '作業ファイル', accept: { 'application/json': ['.json'] } }] }); }
+    catch (e) { if (e.name === 'AbortError') return setStatus('作業ファイルの保存をやめました。'); throw e; }
+    const w = await h.createWritable();
+    await w.write(blob);
+    await w.close();
+    setStatus(`作業ファイル「${h.name}」を保存しました。続きは「作業を開く」でこのファイルを開いて、写真を選ぶと作業できます（ほかの人のパソコンでも）。`, 'ok');
+  } else {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    setStatus(`作業ファイル「${name}」をダウンロードのフォルダに保存しました。`, 'ok');
+  }
+}
+async function openWorkFile() {
+  let file;
+  try {
+    if (window.showOpenFilePicker) {
+      const [h] = await window.showOpenFilePicker({ id: 'work', types: [{ description: '作業ファイル', accept: { 'application/json': ['.json'] } }] });
+      file = await h.getFile();
+    } else {
+      file = await new Promise(res => { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json'; inp.onchange = () => res(inp.files[0] || null); inp.click(); });
+      if (!file) return;
+    }
+  } catch (e) { if (e.name !== 'AbortError') setStatus('作業ファイルを開けませんでした：' + e.message, 'err'); return; }
+  let w;
+  try { w = JSON.parse(await file.text()); } catch (e) { w = null; }
+  if (!w || w.kind !== WORK_KIND || !w.project) return setStatus(`「${file.name}」は、このツールの作業ファイルではありません（「作業を保存」で保存したファイルを選んでください）。`, 'err');
+  pendingWork = w;
+  const when = w.savedAt ? new Date(w.savedAt) : null;
+  showEnv('作業ファイルを開きました。次に、写真を選んでください。',
+    [`「${esc(file.name)}」（${when ? `${when.getMonth() + 1}/${when.getDate()} ${when.getHours()}:${pad(when.getMinutes(), 2)} に保存、` : ''}写真 ${w.count || Object.keys(w.project.photos || {}).length} 枚${w.folder ? `、フォルダ「${esc(w.folder)}」` : ''}）`],
+    [`保存したときと同じ写真の入っている${w.filesOnly ? '写真' : 'フォルダ'}を選ぶと、続きから作業できます（写真の名前が変わっていても、写真の大きさと日時で見つけます）。<br><button class="primary" id="workPickBtn">${w.filesOnly ? '写真を選ぶ' : 'フォルダを選ぶ'}</button> <button id="workCancelBtn">やめる</button>`]);
+  $('workPickBtn').onclick = () => { hideEnv(); (w.filesOnly ? $('pickFiles') : $('pick')).click(); };
+  $('workCancelBtn').onclick = () => { pendingWork = null; hideEnv(); setStatus('作業ファイルを開くのをやめました。'); };
+}
+// 作業ファイルの内容を、今開いたフォルダ（作業場所）に入れる。entries は読み込む写真。写真の名前は、見つからなければ大きさと日時で探す
+async function restoreWork(w, entries, hasOwn) {
+  if (hasOwn && !confirm('このフォルダには、前の作業内容があります。作業ファイルの内容に置き換えます。よろしいですか？（やめると、このフォルダの作業内容で開きます）')) return null;
+  const proj = JSON.parse(JSON.stringify(w.project)), have = new Set(entries.map(e => e.name)), saved = proj.photos || {}, sigs = w.sigs || {};
+  const rename = new Map();
+  const lost = Object.keys(saved).filter(n => !have.has(n));
+  if (lost.length) {
+    const bySig = new Map(Object.entries(sigs).filter(([n]) => lost.includes(n)).map(([n, sg]) => [sg, n]));
+    for (const e of entries) {
+      if (saved[e.name] || !bySig.size) continue;
+      try { const f = await e.getFile(), sg = `${f.size}-${f.lastModified}`; if (bySig.has(sg)) { rename.set(bySig.get(sg), e.name); bySig.delete(sg); } } catch (er) { /* 読めない写真は飛ばす */ }
+    }
+  }
+  if (rename.size) {
+    proj.photos = Object.fromEntries(Object.entries(saved).map(([n, v]) => [rename.get(n) || n, v]));
+    if (Array.isArray(proj.pick)) proj.pick = proj.pick.map(n => rename.get(n) || n);
+  }
+  // 「写真を選ぶ」で開くときは、次に同じ写真を選んだときに続きから開けるように、写真の印を入れる
+  if (pickedFiles) proj.sigs = [...new Set([...(proj.sigs || []), ...Object.values(sigs)])];
+  const found = Object.keys(proj.photos || {}).filter(n => have.has(n)).length, total = Object.keys(saved).length;
+  await writeFile(DATA_FILE, JSON.stringify(proj, null, 1));
+  if (w.gis) await writeFile(GIS_FILE, JSON.stringify(w.gis));
+  let bg = null;
+  if (w.bg && w.bg.name && w.bg.data) {
+    for await (const e of dir.values()) if (e.kind === 'file' && isBgFile(e.name) && e.name !== w.bg.name) { try { await dir.removeEntry(e.name); } catch (er) { /* 消せなくても続ける */ } }
+    await writeFile(w.bg.name, unb64(w.bg.data));
+    bg = await dir.getFileHandle(w.bg.name);
+  }
+  return { project: proj, gis: w.gis || null, bg, note: `作業ファイルの続きから開きました（写真 ${total} 枚のうち ${found} 枚の作業を戻しました${found < total ? `。見つからなかった写真 ${total - found} 枚は、選んだ写真の中にありません` : ''}${rename.size ? `。名前が変わっていた写真 ${rename.size} 枚も、大きさと日時で見つけました` : ''}）。` };
+}
+$('workSave').onclick = () => saveWorkFile().catch(e => setStatus('作業ファイルを保存できませんでした：' + (e && e.message || e), 'err'));
+$('workOpen').onclick = () => openWorkFile();
 async function saveProject() {
   clearTimeout(saveTimer);
   if (!dir || !ready) return;
