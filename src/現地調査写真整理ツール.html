@@ -462,7 +462,6 @@
     <button class="primary" id="pick">フォルダを選ぶ</button>
     <button id="pickFiles" title="使う写真を 1 枚ずつ選びます（Ctrl キーを押しながらクリックすると何枚でも選べます）。フォルダを選ぶ必要はありません">写真を選ぶ</button>
     <button id="workSave" disabled title="今の作業を、写真のフォルダに保存します（ふだんも自動で保存されます）。写真のフォルダを共有フォルダに置いておけば、閉じてしまっても、ほかの人のパソコンでも、ツールでそのフォルダを開くだけで続きから作業できます。「写真を選ぶ」で作業しているときは、フォルダを選ぶと、写真と作業内容をそのフォルダに写して、そのフォルダで続けます">作業を保存</button>
-    <button id="workOpen" title="「作業を保存」で保存したファイルを開いて、続きから作業します（ほかの人が保存したファイルでも開けます）。開いたあと、写真のフォルダ（または写真）を選びます">作業を開く</button>
     <span class="folder muted"><span id="folderName">フォルダか写真を選んでください</span>
       <span id="pickTools" class="hidden"><button class="small" id="pickAdd">写真を追加</button> <button class="small" id="pickAll">フォルダの写真をすべて使う</button></span>
       <button class="small hidden" id="restoreRemoved">外した写真を戻す</button></span>
@@ -1537,26 +1536,15 @@ async function openPackFolder(h) {
 async function checkPack() {
   try { const r = await hostCall('packQuery'); if (r.d.folder && r.objs[0]) await openPackFolder(r.objs[0]); } catch (e) { /* 作業パックでなければ何もしない */ }
 }
-async function openWorkFile() {
-  if (inApp) {
-    const r = await hostCall('packOpen', {}, () => setStatus('作業パックから写真と作業内容を取り出しています…'));
-    if (r.d.cancel) return;
-    if (r.d.error) return setStatus('作業を開けませんでした：' + r.d.error, 'err');
-    if (r.d.folder && r.objs[0]) return openPackFolder(r.objs[0]);
-    if (r.d.json && r.objs[0]) return startWorkFromFile(await r.objs[0].getFile());
-    return;
-  }
-  let file;
-  try {
-    if (window.showOpenFilePicker) {
-      const [h] = await window.showOpenFilePicker({ id: 'work', types: [{ description: '作業ファイル', accept: { 'application/json': ['.json'] } }] });
-      file = await h.getFile();
-    } else {
-      file = await new Promise(res => { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json'; inp.onchange = () => res(inp.files[0] || null); inp.click(); });
-      if (!file) return;
-    }
-  } catch (e) { if (e.name !== 'AbortError') setStatus('作業ファイルを開けませんでした：' + e.message, 'err'); return; }
-  return startWorkFromFile(file);
+// 前の版の作業ファイル（.json）・作業パック（.zip）を、「フォルダ・写真を選ぶ」「写真を選ぶ」の画面で選んだとき
+async function openOldWork(h) {
+  if (/\.json$/i.test(h.name)) return startWorkFromFile(await h.getFile());
+  if (!inApp) return setStatus('作業パック（ZIP）は、アプリ（現地写真整理ツール.exe）で開いてください。', 'warn');
+  const f = photoFolders.get(h);
+  if (!f || !f.path) return setStatus('作業パック（ZIP）の場所がわかりませんでした。', 'err');
+  const r = await hostCall('packExtract', { path: f.path + '\\' + h.name }, () => setStatus('作業パックから写真と作業内容を取り出しています…'));
+  if (r.d.error) return setStatus('作業パックを開けませんでした：' + r.d.error, 'err');
+  if (r.d.folder && r.objs[0]) return openPackFolder(r.objs[0]);
 }
 // 作業ファイル（JSON）を読んで、写真を選んでもらう
 async function startWorkFromFile(file) {
@@ -1602,7 +1590,6 @@ async function restoreWork(w, entries, hasOwn) {
   return { project: proj, gis: w.gis || null, bg, note: `作業ファイルの続きから開きました（写真 ${total} 枚のうち ${found} 枚の作業を戻しました${found < total ? `。見つからなかった写真 ${total - found} 枚は、選んだ写真の中にありません` : ''}${rename.size ? `。名前が変わっていた写真 ${rename.size} 枚も、大きさと日時で見つけました` : ''}）。` };
 }
 $('workSave').onclick = () => saveWorkFile().catch(e => setStatus('作業ファイルを保存できませんでした：' + (e && e.message || e), 'err'));
-$('workOpen').onclick = () => openWorkFile();
 async function saveProject() {
   clearTimeout(saveTimer);
   if (!dir || !ready) return;
@@ -9185,7 +9172,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
 });
 
 /* ----- 写真を 1 枚ずつ選ぶ ----- */
-const PHOTO_TYPES = [{ description: '写真', accept: { 'image/jpeg': ['.jpg', '.jpeg'], 'image/png': ['.png'], 'image/heic': ['.heic', '.heif'], 'image/gif': ['.gif'], 'image/webp': ['.webp'] } }];
+const PHOTO_TYPES = [{ description: '写真', accept: { 'image/jpeg': ['.jpg', '.jpeg'], 'image/png': ['.png'], 'image/heic': ['.heic', '.heif'], 'image/gif': ['.gif'], 'image/webp': ['.webp'] } }, { description: '前の版の作業ファイル', accept: { 'application/json': ['.json'] } }];
 // 写真がフォルダのすぐ下にあるか
 const inFolder = async (folder, f) => { try { const path = await folder.resolve(f); return !!path && path.length === 1; } catch (e) { return false; } };
 // 写真のハンドル → 写真が入っているフォルダ { dir（読み書きできるフォルダ）, path }（アプリの「写真を選ぶ」で選んだとき）
@@ -9194,7 +9181,6 @@ const photoFolders = new WeakMap();
 // type が 'pickAny'（フォルダ・写真を選ぶ）のときは、フォルダを選ぶこともでき、そのときは { folder } を返す
 const inApp = !!(window.chrome && window.chrome.webview);
 if (inApp) {
-  $('workOpen').title = '「作業を保存」で保存した ZIP（作業パック）か作業ファイルを開いて、続きから作業します。ZIP のときは、写真と作業内容を ZIP の横の「（ZIP の名前）_写真」フォルダに取り出して開きます';
   setTimeout(checkPack, 0);
 }
 function hostPickPhotos(type = 'pickPhotos') {
@@ -9232,6 +9218,8 @@ async function pickPhotosInner(add, type) {
     try { files = await window.showOpenFilePicker({ multiple: true, types: PHOTO_TYPES, id: 'photos', ...(dir ? { startIn: dir } : {}) }); }
     catch (e) { if (e.name !== 'AbortError') explainPickError(e); return; }
   }
+  const old = files.find(f => /^写真整理_作業_.*\.(json|zip)$/i.test(f.name) || (/\.(json|zip)$/i.test(f.name) && !f.name.startsWith('写真整理データ')));
+  if (old) return openOldWork(old); // 前の版の作業ファイル・作業パック
   files = files.filter(f => IMG_EXTS.includes(extOf(f.name).toLowerCase()));
   if (!files.length) return setStatus('写真（JPEG など）を選んでください。', 'warn');
   // 今開いているフォルダの写真なら、そのフォルダの中から選んだことにする（これまでどおり）

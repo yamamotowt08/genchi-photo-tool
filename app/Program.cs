@@ -282,36 +282,24 @@ namespace GenchiPhotoTool
             if (!IsTool(e.Source)) return;
             string msg;
             try { msg = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
-            var m = Regex.Match(msg ?? "", "\"type\"\\s*:\\s*\"(pickPhotos|pickAny|packQuery|packOpen|whoami|pickFolder)\".*\"id\"\\s*:\\s*\"([A-Za-z0-9]+)\"");
+            var m = Regex.Match(msg ?? "", "\"type\"\\s*:\\s*\"(pickPhotos|pickAny|packQuery|packExtract|whoami|pickFolder)\".*\"id\"\\s*:\\s*\"([A-Za-z0-9]+)\"");
             if (!m.Success) return;
             string type = m.Groups[1].Value, id = m.Groups[2].Value;
             // ファイルの画面は、イベントの外で出す
             if (type == "packQuery") BeginInvoke((Action)(() => PackOpen(core, id)));
-            else if (type == "packOpen") BeginInvoke((Action)(async () => await PackOpenFile(core, id)));
+            else if (type == "packExtract") { string path = Regex.Replace(Regex.Match(msg, "\"path\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").Groups[1].Value, @"\\(.)", "$1"); BeginInvoke((Action)(async () => await PackExtract(core, id, path))); }
             else if (type == "whoami") core.PostWebMessageAsJson("{\"type\":\"whoami\",\"id\":\"" + id + "\",\"name\":" + Json(Environment.UserName + "（" + Environment.MachineName + "）") + "}");
             else if (type == "pickFolder") BeginInvoke((Action)(() => PickFolder(core, id)));
             else BeginInvoke((Action)(() => PickPhotos(core, type, id)));
         }
 
-        // 「作業を開く」：作業パック（ZIP）なら写真と作業内容をフォルダに取り出して渡し、作業ファイル（JSON）ならそのファイルを渡す
-        async Task PackOpenFile(CoreWebView2 core, string id)
+        // 前の版の作業パック（ZIP）を、ZIP の横の「（ZIP の名前）_写真」フォルダに取り出して渡す
+        async Task PackExtract(CoreWebView2 core, string id, string file)
         {
-            string head = "{\"type\":\"packOpen\",\"id\":\"" + id + "\"";
+            string head = "{\"type\":\"packExtract\",\"id\":\"" + id + "\"";
             try
             {
-                string file;
-                using (var dlg = new OpenFileDialog { Title = "作業を開く（作業パックの ZIP か、作業ファイル）", Filter = "作業パック・作業ファイル (*.zip;*.json)|*.zip;*.json" })
-                {
-                    if (lastPhotoDir != null && Directory.Exists(lastPhotoDir)) dlg.InitialDirectory = Path.GetDirectoryName(lastPhotoDir) ?? lastPhotoDir;
-                    if (dlg.ShowDialog(this) != DialogResult.OK) { core.PostWebMessageAsJson(head + ",\"cancel\":true}"); return; }
-                    file = dlg.FileName;
-                }
-                if (file.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-                {
-                    core.PostWebMessageAsJson(head + ",\"json\":true,\"path\":" + Json(file) + "}",
-                        new List<object> { core.Environment.CreateWebFileSystemFileHandle(file, CoreWebView2FileSystemHandlePermission.ReadOnly) });
-                    return;
-                }
+                if (!File.Exists(file)) { core.PostWebMessageAsJson(head + ",\"error\":" + Json("ファイルが見つかりませんでした。") + "}"); return; }
                 core.PostWebMessageAsJson(head + ",\"busy\":true}");
                 string folder = await Task.Run(() => Pack.ExtractZip(file));
                 lastPhotoDir = folder;
@@ -366,7 +354,7 @@ namespace GenchiPhotoTool
                     Title = any ? "フォルダか写真を選ぶ（写真を選んで「開く」＝その写真だけ／フォルダを開いてそのまま「開く」＝フォルダの写真をすべて）"
                                 : "写真を選ぶ（Ctrl キーを押しながらクリックすると、何枚でも選べます）",
                     Multiselect = true,
-                    Filter = "写真 (*.jpg;*.jpeg;*.png;*.heic;*.heif;*.gif;*.webp)|*.jpg;*.jpeg;*.png;*.heic;*.heif;*.gif;*.webp|すべてのファイル (*.*)|*.*",
+                    Filter = "写真 (*.jpg;*.jpeg;*.png;*.heic;*.heif;*.gif;*.webp)|*.jpg;*.jpeg;*.png;*.heic;*.heif;*.gif;*.webp|前の版の作業ファイル (*.zip;*.json)|*.zip;*.json|すべてのファイル (*.*)|*.*",
                 })
                 {
                     if (any)
