@@ -113,30 +113,6 @@ namespace GenchiPhotoTool
             catch { return -1; }
         }
 
-        // 作業パック（ZIP）を作る：folder の中のファイルを ZIP にする（写真は縮まないので、そのまま入れる）
-        internal static void BuildZip(string target, string folder)
-        {
-            string tmp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.ReadWrite))
-                using (var zip = new ZipArchive(dst, ZipArchiveMode.Create, false, Encoding.UTF8))
-                {
-                    foreach (string path in Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
-                    {
-                        string rel = path.Substring(folder.Length).TrimStart('\\', '/').Replace('\\', '/');
-                        bool json = rel.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
-                        var e = zip.CreateEntry(rel, json ? CompressionLevel.Optimal : CompressionLevel.NoCompression);
-                        e.LastWriteTime = File.GetLastWriteTime(path);
-                        using (var es = e.Open())
-                        using (var fs = File.OpenRead(path)) fs.CopyTo(es);
-                    }
-                }
-                if (File.Exists(target)) File.Delete(target);
-                File.Move(tmp, target);
-            }
-            finally { if (File.Exists(tmp)) File.Delete(tmp); }
-        }
         // 作業パック（ZIP）を、ZIP の横の「（ZIP の名前）_写真」フォルダに取り出す（書き込めなければ「ドキュメント」の中）。
         // 前に取り出したフォルダがあれば、取り出さずにそのフォルダで続ける
         internal static string ExtractZip(string zipPath)
@@ -301,64 +277,22 @@ namespace GenchiPhotoTool
         // （ブラウザの部品だけでは、選んだ写真がどのフォルダにあるかがわからず、「rename」フォルダを作れないため）
         string lastPhotoDir;
         string packFolder; // 作業パックから取り出したフォルダ（ツールが開いたら渡す）
-        readonly Dictionary<string, string[]> packJobs = new Dictionary<string, string[]>(); // id → { 保存する EXE、写真を置く作業フォルダ }
         void OnWebMessage(CoreWebView2 core, CoreWebView2WebMessageReceivedEventArgs e)
         {
             if (!IsTool(e.Source)) return;
             string msg;
             try { msg = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
-            var m = Regex.Match(msg ?? "", "\"type\"\\s*:\\s*\"(pickPhotos|pickAny|packBegin|packBuild|packQuery|packOpen)\".*\"id\"\\s*:\\s*\"([A-Za-z0-9]+)\"");
+            var m = Regex.Match(msg ?? "", "\"type\"\\s*:\\s*\"(pickPhotos|pickAny|packQuery|packOpen|whoami|pickFolder)\".*\"id\"\\s*:\\s*\"([A-Za-z0-9]+)\"");
             if (!m.Success) return;
             string type = m.Groups[1].Value, id = m.Groups[2].Value;
-            string name = Regex.Match(msg, "\"name\"\\s*:\\s*\"([^\"\\\\]*)\"").Groups[1].Value;
             // ファイルの画面は、イベントの外で出す
-            if (type == "packBegin") BeginInvoke((Action)(() => PackBegin(core, id, name)));
-            else if (type == "packBuild") BeginInvoke((Action)(async () => await PackBuild(core, id)));
-            else if (type == "packQuery") BeginInvoke((Action)(() => PackOpen(core, id)));
+            if (type == "packQuery") BeginInvoke((Action)(() => PackOpen(core, id)));
             else if (type == "packOpen") BeginInvoke((Action)(async () => await PackOpenFile(core, id)));
+            else if (type == "whoami") core.PostWebMessageAsJson("{\"type\":\"whoami\",\"id\":\"" + id + "\",\"name\":" + Json(Environment.UserName + "（" + Environment.MachineName + "）") + "}");
+            else if (type == "pickFolder") BeginInvoke((Action)(() => PickFolder(core, id)));
             else BeginInvoke((Action)(() => PickPhotos(core, type, id)));
         }
 
-        // 作業パック：保存する EXE の名前と場所を聞き、写真を置く作業フォルダをツールに渡す
-        void PackBegin(CoreWebView2 core, string id, string name)
-        {
-            string head = "{\"type\":\"packBegin\",\"id\":\"" + id + "\"";
-            try
-            {
-                string target;
-                using (var dlg = new SaveFileDialog { Title = "作業を保存（写真と作業内容を 1 つの ZIP に入れます）", Filter = "作業パック (*.zip)|*.zip", FileName = name, DefaultExt = "zip", OverwritePrompt = true })
-                {
-                    if (lastPhotoDir != null && Directory.Exists(lastPhotoDir)) dlg.InitialDirectory = Path.GetDirectoryName(lastPhotoDir) ?? lastPhotoDir;
-                    if (dlg.ShowDialog(this) != DialogResult.OK) { core.PostWebMessageAsJson(head + ",\"cancel\":true}"); return; }
-                    target = dlg.FileName;
-                }
-                // 前に途中でやめた作業フォルダは片付ける
-                string packRoot = Path.Combine(Program.LocalDir, "pack");
-                if (Directory.Exists(packRoot) && packJobs.Count == 0) { try { Directory.Delete(packRoot, true); } catch { /* 使用中なら残す */ } }
-                string work = Path.Combine(packRoot, id);
-                if (Directory.Exists(work)) Directory.Delete(work, true);
-                Directory.CreateDirectory(work);
-                packJobs[id] = new[] { target, work };
-                core.PostWebMessageAsJson(head + ",\"ok\":true,\"path\":" + Json(target) + "}",
-                    new List<object> { core.Environment.CreateWebFileSystemDirectoryHandle(work, CoreWebView2FileSystemHandlePermission.ReadWrite) });
-            }
-            catch (Exception ex) { try { core.PostWebMessageAsJson(head + ",\"error\":" + Json(ex.Message) + "}"); } catch { } }
-        }
-        // 作業パック：ツールが作業フォルダに写真と作業内容を置いたら、EXE を作る
-        async Task PackBuild(CoreWebView2 core, string id)
-        {
-            string head = "{\"type\":\"packBuild\",\"id\":\"" + id + "\"";
-            if (!packJobs.TryGetValue(id, out var job)) { core.PostWebMessageAsJson(head + ",\"error\":" + Json("保存の準備ができていません。") + "}"); return; }
-            packJobs.Remove(id);
-            try
-            {
-                await Task.Run(() => Pack.BuildZip(job[0], job[1]));
-                long size = new FileInfo(job[0]).Length;
-                core.PostWebMessageAsJson(head + ",\"ok\":true,\"path\":" + Json(job[0]) + ",\"size\":" + size + "}");
-            }
-            catch (Exception ex) { core.PostWebMessageAsJson(head + ",\"error\":" + Json(ex.Message) + "}"); }
-            finally { try { Directory.Delete(job[1], true); } catch { /* 消せなくても続ける */ } }
-        }
         // 「作業を開く」：作業パック（ZIP）なら写真と作業内容をフォルダに取り出して渡し、作業ファイル（JSON）ならそのファイルを渡す
         async Task PackOpenFile(CoreWebView2 core, string id)
         {
@@ -383,6 +317,23 @@ namespace GenchiPhotoTool
                 lastPhotoDir = folder;
                 core.PostWebMessageAsJson(head + ",\"folder\":true,\"path\":" + Json(folder) + "}",
                     new List<object> { core.Environment.CreateWebFileSystemDirectoryHandle(folder, CoreWebView2FileSystemHandlePermission.ReadWrite) });
+            }
+            catch (Exception ex) { try { core.PostWebMessageAsJson(head + ",\"error\":" + Json(ex.Message) + "}"); } catch { } }
+        }
+        // 作業を置くフォルダを選ぶ（共有フォルダなど。新しいフォルダも作れる）
+        void PickFolder(CoreWebView2 core, string id)
+        {
+            string head = "{\"type\":\"pickFolder\",\"id\":\"" + id + "\"";
+            try
+            {
+                using (var dlg = new FolderBrowserDialog { Description = "写真と作業内容を置くフォルダを選んでください（共有フォルダに置くと、ほかの人もこのフォルダを開いて続きから作業できます）", ShowNewFolderButton = true })
+                {
+                    if (lastPhotoDir != null && Directory.Exists(lastPhotoDir)) dlg.SelectedPath = lastPhotoDir;
+                    if (dlg.ShowDialog(this) != DialogResult.OK) { core.PostWebMessageAsJson(head + ",\"cancel\":true}"); return; }
+                    lastPhotoDir = dlg.SelectedPath;
+                    core.PostWebMessageAsJson(head + ",\"folder\":true,\"path\":" + Json(dlg.SelectedPath) + "}",
+                        new List<object> { core.Environment.CreateWebFileSystemDirectoryHandle(dlg.SelectedPath, CoreWebView2FileSystemHandlePermission.ReadWrite) });
+                }
             }
             catch (Exception ex) { try { core.PostWebMessageAsJson(head + ",\"error\":" + Json(ex.Message) + "}"); } catch { } }
         }
