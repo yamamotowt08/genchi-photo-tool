@@ -649,6 +649,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
         <span class="tool-tabs">
           <button class="tool-tab" data-tool="look">矢印・番号</button>
           <button class="tool-tab" data-tool="sheet">縮尺・分割図<span class="badge" id="badgeSheet"></span></button>
+          <button class="tool-tab" data-tool="rename" title="地図を見ながら、写真のファイル名を変えます">名前</button>
           <button class="tool-tab" data-tool="gis">GIS<span class="badge" id="badgeGis"></span></button>
           <button class="tool-tab" data-tool="bg">背景図<span class="badge" id="badgeBg"></span></button>
           <button class="tool-tab" data-tool="help" title="使い方">？</button>
@@ -760,6 +761,16 @@ if (typeof exports === 'object' && typeof module === 'object') {
         <div id="bgNeeds" class="bg-needs hidden"><span><b>図面の位置がまだ合っていません。</b>図面と地図の同じ場所（交差点の角など）をクリックして合わせるか、手で動かして合わせてください。</span><button class="primary" id="bgAlign2">点をクリックして合わせる</button><button id="bgManual2">手で動かして合わせる</button></div>
         <p id="bgNote" class="note" style="margin:6px 0 0"></p>
       </div>
+      </div>
+      <div class="tool-box hidden" data-box="rename">
+        <p class="note" style="margin:0 0 8px"><b>たとえば：</b>位置図の番号の順（No.1、No.2…）に、「現地踏査_01.jpg」「現地踏査_02.jpg」…と名前を付け直す。1 枚だけ変えるときは、右の一覧の写真の「✎ 名前」を押します。</p>
+        <div class="map-tools">
+          <label>名前<input type="text" id="mapRnBase" style="width:12em"></label>
+          <label>番号の桁数<select id="mapRnDigits"><option value="1">1桁（1, 2…）</option><option value="2">2桁（01, 02…）</option><option value="3">3桁（001, 002…）</option><option value="circle">丸数字（①, ②…）</option></select></label>
+          <button class="primary" id="mapRnRun">位置図の番号の順に名前を変える</button>
+          <span id="mapRnPreview" class="sub"></span>
+        </div>
+        <p class="note" style="margin:6px 0 0">区切り文字・開始番号・撮影日を付けるかは「① 名前を変える」と同じ設定です。名前を変えると、変更前と変更後の一覧（CSV）をフォルダに保存します。「① 名前を変える」の「直前の変更を元に戻す」で戻せます。</p>
       </div>
       <div class="tool-box hidden help" data-box="help">
         <ul>
@@ -879,7 +890,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.79.0';
+const TOOL_VERSION = '1.80.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -1878,6 +1889,71 @@ const renameDoneText = (n, r) => r.where
 
 function rnBusy(on) { ['pick', 'pickFiles', 'rnRun', 'rnUndo'].forEach(id => $(id).disabled = on); }
 
+/* ----- 写真位置図を見ながら名前を変える（1 枚ずつ・位置図の番号の順にまとめて） ----- */
+// 1 枚の写真の名前を、一覧の中で入力して変える
+function editPhotoName(p, div) {
+  const fn = div && div.querySelector('.fn');
+  if (!fn || div.querySelector('.fn-input')) return;
+  select(p, true);
+  const stem = p.name.replace(/\.[^.]+$/, '');
+  fn.innerHTML = `<input type="text" class="fn-input" value="${esc(stem)}" style="width:12em;margin:0;padding:2px 6px">.${esc(p.ext)} <button class="small fn-ok">変える</button> <button class="small fn-no">やめる</button>`;
+  const inp = fn.querySelector('.fn-input');
+  inp.focus(); inp.select();
+  const done = () => { fn.textContent = p.name; };
+  const go = async () => {
+    const to = inp.value.trim().replace(new RegExp('\\.' + p.ext + '$', 'i'), '') + '.' + p.ext;
+    if (to === '.' + p.ext || to === p.name) return done();
+    if (BAD_CHARS.test(to)) return showMsg('mapMsg', '名前に使えない文字（\\ / : * ? " < > |）が入っています。', 'warn');
+    if (to === DATA_FILE || [...photos, ...removedPhotos].some(q => q !== p && q.name.toLowerCase() === to.toLowerCase())) return showMsg('mapMsg', `「${to}」は、ほかの写真と同じ名前です。別の名前にしてください。`, 'warn');
+    await runMapRename([{ item: p, from: p.name, to }]);
+  };
+  fn.querySelector('.fn-ok').onclick = e => { e.stopPropagation(); go(); };
+  fn.querySelector('.fn-no').onclick = e => { e.stopPropagation(); done(); };
+  inp.addEventListener('click', e => e.stopPropagation());
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); else if (e.key === 'Escape') done(); });
+}
+// 位置図の番号の順に名前を付ける（① の名前の付け方の設定を使う。番号は開始番号から 1 ずつ）
+function mapRenamePlan() {
+  const base = $('rnBase').value.trim(), sep = $('rnSep').value, start = parseInt($('rnStart').value, 10) || 0, digits = $('rnDigits').value, withDate = $('rnWithDate').checked;
+  return byNumber().map((p, i) => ({ item: p, from: p.name,
+    to: [withDate && ymd(p.date), base, digits === 'circle' ? circled(start + i) : pad(start + i, +digits)].filter(Boolean).join(sep) + '.' + p.ext }));
+}
+function showMapRenamePreview() {
+  if (!$('mapRnPreview')) return;
+  $('mapRnBase').value = $('rnBase').value;
+  $('mapRnDigits').value = $('rnDigits').value;
+  const plan = mapRenamePlan(), ch = plan.filter(x => x.to !== x.from);
+  $('mapRnPreview').textContent = plan.length ? `No.${dispLabel(plan[0].item)} → ${plan[0].to}${plan[1] ? `、No.${dispLabel(plan[1].item)} → ${plan[1].to}` : ''}${plan.length > 2 ? ' …' : ''}（変わるのは ${ch.length} 枚）` : '';
+  $('mapRnRun').disabled = !dir || !ch.length || !$('rnBase').value.trim();
+}
+$('mapRnBase').addEventListener('input', () => { $('rnBase').value = $('mapRnBase').value; renderRename(); showMapRenamePreview(); });
+$('mapRnDigits').addEventListener('change', () => { $('rnDigits').value = $('mapRnDigits').value; renderRename(); showMapRenamePreview(); });
+document.querySelector('#tab-map .tool-tab[data-tool="rename"]').addEventListener('click', showMapRenamePreview);
+$('mapRnRun').onclick = async () => {
+  const plan = mapRenamePlan(), list = plan.filter(x => x.to !== x.from), bad = rnProblems(plan.map(x => x.to));
+  if (!list.length) return;
+  if (bad.length) return showMsg('mapMsg', bad.join('\n'), 'warn');
+  if (!confirm(`位置図の番号の順に、${list.length} 枚の写真の名前を変えます（${list[0].from} → ${list[0].to} など）。よろしいですか？`)) return;
+  await runMapRename(list);
+};
+async function runMapRename(list) {
+  rnBusy(true); $('mapRnRun').disabled = true;
+  showMsg('mapMsg', '名前を変えています…');
+  try {
+    const before = new Map(byNumber().map(p => [p, dispLabel(p)]));
+    const r = await doRenames(list);
+    rnLastPlan = r.plan;
+    await afterRename();
+    // 写真の番号はファイル名の番号から決まるので、名前を変えて番号が変わった写真を知らせる
+    const moved = byNumber().filter(p => before.has(p) && before.get(p) !== dispLabel(p));
+    showMsg('mapMsg', renameDoneText(list.length, r) + '\n「① 名前を変える」の「直前の変更を元に戻す」で戻せます。'
+      + (moved.length && list.length === 1 ? `\n名前の番号が変わったので、写真の番号も変わりました（No.${before.get(list[0].item)} → No.${dispLabel(list[0].item)}${moved.length > 1 ? ` ほか ${moved.length - 1} 枚` : ''}）。` : ''), moved.length && list.length === 1 ? 'warn' : 'ok');
+  } catch (e) {
+    await saveProject();
+    await loadFolder(dir).catch(() => {});
+    showMsg('mapMsg', '途中でエラーが起きました。フォルダの今の状態を読み込み直しました。\n' + e.message, 'err');
+  } finally { rnBusy(false); renderRename(); showMapRenamePreview(); }
+}
 async function afterRename() {
   photos.forEach(p => { p.seq = null; }); // 名前を変えたあとは、ファイル名の番号を使う
   await refreshFolderNames();
@@ -3913,7 +3989,7 @@ function renderMapList() {
     const d = norm360(p.dir);
     div.innerHTML = `
       <div class="mi-head">${p.use ? '<span class="grip" title="ドラッグで番号の順番を変えられます">⠿</span>' : ''}${p.thumb ? `<img class="thumb open" src="${p.thumb}" alt="" title="クリックで写真を大きく見る">` : `<div class="noimg">${esc(p.ext.toUpperCase())}</div>`}
-        <div>${p.use && !numBySheet() ? `<label class="no-in" title="番号を入れると、その番号に並べ替えます">No.<input type="number" class="noin" min="1" max="${byNumber().length}" value="${p.no}"></label>` : `<b>${noText(p)}</b>`} <span class="fn"></span><div class="sub"></div></div></div>
+        <div>${p.use && !numBySheet() ? `<label class="no-in" title="番号を入れると、その番号に並べ替えます">No.<input type="number" class="noin" min="1" max="${byNumber().length}" value="${p.no}"></label>` : `<b>${noText(p)}</b>`} <span class="fn"></span> <button class="small fn-edit" title="この写真のファイル名を変えます（地図を見ながら）">✎ 名前</button><div class="sub"></div></div></div>
       <div class="mi-dir">方向 <input type="range" class="dr" min="0" max="359" value="${d}"><input type="number" class="dnum" min="0" max="359" value="${d}"><span class="dn">${dirName(d)}</span></div>
       <div class="mi-btns">
         <label class="inline-check"><input type="checkbox" class="use" ${p.use ? 'checked' : ''}> 対象にする</label>
@@ -4034,6 +4110,7 @@ function setNumber(p, value, msgId) {
 $('mapList').addEventListener('click', e => {
   const p = photoOf(e.target);
   if (!p) return;
+  if (e.target.classList.contains('fn-edit')) return editPhotoName(p, e.target.closest('.mi'));
   if (e.target.classList.contains('reset')) {
     p.lat = p.gps.lat; p.lon = p.gps.lon; p.dir = p.gps.dir ?? 0;
     renderMarkers(); updateMapItem(p); updateAllSubs(); scheduleSave();
