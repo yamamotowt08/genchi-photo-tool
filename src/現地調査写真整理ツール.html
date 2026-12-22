@@ -1409,7 +1409,7 @@ async function saveWorkFile() {
   if (!dir || !photos.length) return setStatus('先に写真を読み込んでください。', 'warn');
   await saveProject();
   if (gisSaveTimer) await saveGis();
-  if (inApp) return savePackExe(); // アプリ（EXE）では、写真も入れた EXE（作業パック）に保存する
+  if (inApp) return savePackExe(); // アプリ（EXE）では、写真も入れた ZIP（作業パック）に保存する
   setStatus('作業ファイルを作っています…');
   const data = await workData();
   const name = `写真整理_作業_${stamp()}.json`, blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
@@ -1430,12 +1430,14 @@ async function saveWorkFile() {
   }
 }
 // アプリ（EXE）への頼みごと（type と id で返事を待つ）。返事の中身と、いっしょに来たフォルダ・ファイルを返す
-function hostCall(type, extra = {}) {
+// onBusy：アプリが「時間がかかっています」と知らせてきたとき（返事はそのあとに来る）
+function hostCall(type, extra = {}, onBusy = null) {
   const wv = window.chrome.webview, id = Math.random().toString(36).slice(2);
   return new Promise(resolve => {
     const on = e => {
       const d = e.data;
       if (!d || d.type !== type || d.id !== id) return;
+      if (d.busy) { if (onBusy) onBusy(); return; }
       wv.removeEventListener('message', on);
       resolve({ d, objs: [...(e.additionalObjects || [])] });
     };
@@ -1443,11 +1445,12 @@ function hostCall(type, extra = {}) {
     wv.postMessage(JSON.stringify({ type, id, ...extra }));
   });
 }
-// 作業パック：作業内容と写真を 1 つの EXE に入れて保存する。次の人は、その EXE をダブルクリックするだけで続きから作業できる
+// 作業パック：作業内容と写真を 1 つの ZIP に入れて保存する（EXE を作ると、会社のパソコンでは止められることがあるため）。
+// 次の人は、アプリの「作業を開く」でその ZIP を選ぶだけで、写真も作業内容もそのまま続きから作業できる
 const fmtMB = n => n >= 1024 * 1024 * 1024 ? `${(n / 1024 / 1024 / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1024 / 1024))} MB`;
 async function savePackExe() {
   const all = [...photos, ...removedPhotos];
-  const r1 = await hostCall('packBegin', { name: `写真整理_作業_${stamp()}.exe` });
+  const r1 = await hostCall('packBegin', { name: `写真整理_作業_${stamp()}.zip` });
   if (r1.d.cancel) return setStatus('作業の保存をやめました。');
   if (r1.d.error || !r1.objs[0]) return setStatus('作業を保存できませんでした：' + (r1.d.error || '保存の準備ができませんでした。'), 'err');
   const work = r1.objs[0];
@@ -1465,14 +1468,14 @@ async function savePackExe() {
       await w.write(file);
       await w.close();
     }
-    setStatus(`作業を保存しています… EXE にまとめています（約 ${fmtMB(total)}）`);
+    setStatus(`作業を保存しています… ZIP にまとめています（約 ${fmtMB(total)}）`);
   } catch (e) {
     throw e; // 途中の作業フォルダは、次に保存するときにアプリが片付ける
   }
   const r2 = await hostCall('packBuild');
   if (r2.d.error) return setStatus('作業を保存できませんでした：' + r2.d.error, 'err');
   const nm = String(r2.d.path || '').split(/[\\/]/).pop();
-  setStatus(`作業を「${nm}」（${fmtMB(r2.d.size || 0)}）に保存しました。写真 ${all.length} 枚と作業内容が入っています。次の人は、この EXE をダブルクリックするだけで続きから作業できます。`, 'ok');
+  setStatus(`作業を「${nm}」（${fmtMB(r2.d.size || 0)}）に保存しました。写真 ${all.length} 枚と作業内容が入っています。次の人は、このツールの「作業を開く」でこの ZIP を選ぶだけで、続きから作業できます。`, 'ok');
 }
 // 作業パック（EXE）から開いたとき：アプリが取り出したフォルダを開き、はじめの 1 回は、入っていた作業内容で開く
 const PACK_JSON = '作業ファイル_引き継ぎ.json';
@@ -1489,6 +1492,14 @@ async function checkPack() {
   try { const r = await hostCall('packQuery'); if (r.d.folder && r.objs[0]) await openPackFolder(r.objs[0]); } catch (e) { /* 作業パックでなければ何もしない */ }
 }
 async function openWorkFile() {
+  if (inApp) {
+    const r = await hostCall('packOpen', {}, () => setStatus('作業パックから写真と作業内容を取り出しています…'));
+    if (r.d.cancel) return;
+    if (r.d.error) return setStatus('作業を開けませんでした：' + r.d.error, 'err');
+    if (r.d.folder && r.objs[0]) return openPackFolder(r.objs[0]);
+    if (r.d.json && r.objs[0]) return startWorkFromFile(await r.objs[0].getFile());
+    return;
+  }
   let file;
   try {
     if (window.showOpenFilePicker) {
@@ -1499,6 +1510,10 @@ async function openWorkFile() {
       if (!file) return;
     }
   } catch (e) { if (e.name !== 'AbortError') setStatus('作業ファイルを開けませんでした：' + e.message, 'err'); return; }
+  return startWorkFromFile(file);
+}
+// 作業ファイル（JSON）を読んで、写真を選んでもらう
+async function startWorkFromFile(file) {
   let w;
   try { w = JSON.parse(await file.text()); } catch (e) { w = null; }
   if (!w || w.kind !== WORK_KIND || !w.project) return setStatus(`「${file.name}」は、このツールの作業ファイルではありません（「作業を保存」で保存したファイルを選んでください）。`, 'err');
@@ -8838,7 +8853,8 @@ const photoFolders = new WeakMap();
 // type が 'pickAny'（フォルダ・写真を選ぶ）のときは、フォルダを選ぶこともでき、そのときは { folder } を返す
 const inApp = !!(window.chrome && window.chrome.webview);
 if (inApp) {
-  $('workSave').title = '今の作業と写真を、1 つの EXE（作業パック）にまとめて保存します。次の人は、その EXE をダブルクリックするだけで、写真も作業内容もそのまま、続きから作業できます';
+  $('workSave').title = '今の作業と写真を、1 つの ZIP（作業パック）にまとめて保存します。次の人は、このツールの「作業を開く」でその ZIP を選ぶだけで、写真も作業内容もそのまま、続きから作業できます';
+  $('workOpen').title = '「作業を保存」で保存した ZIP（作業パック）か作業ファイルを開いて、続きから作業します。ZIP のときは、写真と作業内容を ZIP の横の「（ZIP の名前）_写真」フォルダに取り出して開きます';
   setTimeout(checkPack, 0);
 }
 function hostPickPhotos(type = 'pickPhotos') {
