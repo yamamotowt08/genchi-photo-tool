@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -86,6 +87,134 @@ namespace GenchiPhotoTool
         }
     }
 
+    // 作業パック：このアプリ（EXE）の後ろに、作業内容と写真を入れた ZIP を付けたもの。次の人がダブルクリックすると、
+    // 写真と作業内容を EXE の横のフォルダに取り出して、続きから開く。
+    // ファイルの終わりの 16 バイト＝ZIP の始まりの位置（8 バイト）＋目じるし「GENCHIPK」
+    static class Pack
+    {
+        static readonly byte[] Magic = Encoding.ASCII.GetBytes("GENCHIPK");
+        internal const string WorkJson = "作業ファイル_引き継ぎ.json";
+
+        // 作業パックなら ZIP の始まりの位置、ふつうの EXE なら -1
+        internal static long PayloadStart(string exe)
+        {
+            try
+            {
+                using (var fs = File.OpenRead(exe))
+                {
+                    if (fs.Length < 16) return -1;
+                    fs.Seek(-16, SeekOrigin.End);
+                    var b = new byte[16];
+                    if (fs.Read(b, 0, 16) != 16 || !b.Skip(8).SequenceEqual(Magic)) return -1;
+                    long start = BitConverter.ToInt64(b, 0);
+                    return start > 0 && start < fs.Length - 16 ? start : -1;
+                }
+            }
+            catch { return -1; }
+        }
+
+        // このアプリ（作業パックなら、もとのアプリの部分だけ）を写して、folder の中のファイルを ZIP にして後ろに付ける
+        internal static void Build(string target, string folder)
+        {
+            string self = Application.ExecutablePath;
+            long baseLen = PayloadStart(self);
+            string tmp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.ReadWrite))
+                {
+                    using (var src = File.OpenRead(self))
+                    {
+                        long n = baseLen > 0 ? baseLen : src.Length;
+                        var buf = new byte[1 << 20];
+                        while (n > 0)
+                        {
+                            int r = src.Read(buf, 0, (int)Math.Min(buf.Length, n));
+                            if (r <= 0) break;
+                            dst.Write(buf, 0, r);
+                            n -= r;
+                        }
+                    }
+                    long payload = dst.Position;
+                    using (var zip = new ZipArchive(dst, ZipArchiveMode.Create, true, Encoding.UTF8))
+                    {
+                        foreach (string path in Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
+                        {
+                            string rel = path.Substring(folder.Length).TrimStart('\\', '/').Replace('\\', '/');
+                            bool json = rel.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+                            var e = zip.CreateEntry(rel, json ? CompressionLevel.Optimal : CompressionLevel.NoCompression); // 写真は縮まないので、そのまま入れる
+                            e.LastWriteTime = File.GetLastWriteTime(path);
+                            using (var es = e.Open())
+                            using (var fs = File.OpenRead(path)) fs.CopyTo(es);
+                        }
+                    }
+                    dst.Seek(0, SeekOrigin.End);
+                    dst.Write(BitConverter.GetBytes(payload), 0, 8);
+                    dst.Write(Magic, 0, 8);
+                }
+                if (File.Exists(target)) File.Delete(target);
+                File.Move(tmp, target);
+            }
+            finally { if (File.Exists(tmp)) File.Delete(tmp); }
+        }
+
+        // 写真と作業内容を、EXE の横の「（EXE の名前）_写真」フォルダに取り出す（書き込めなければ「ドキュメント」の中）。
+        // 前に取り出したフォルダがあれば、取り出さずにそのフォルダで続ける（そのフォルダに、続きの作業内容が保存されている）
+        internal static string Extract(string exe, long start)
+        {
+            string name = Path.GetFileNameWithoutExtension(exe) + "_写真";
+            string folder = Path.Combine(Path.GetDirectoryName(exe), name);
+            if (Directory.Exists(folder)) return folder;
+            try { Directory.CreateDirectory(folder); }
+            catch
+            {
+                folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), name);
+                if (Directory.Exists(folder)) return folder;
+                Directory.CreateDirectory(folder);
+            }
+            using (var fs = File.OpenRead(exe))
+            using (var sub = new Part(fs, fs.Length - 16)) // ZIP の位置は、ファイルの頭からの位置で入っている
+            using (var zip = new ZipArchive(sub, ZipArchiveMode.Read, false, Encoding.UTF8))
+            {
+                string root = Path.GetFullPath(folder) + Path.DirectorySeparatorChar;
+                foreach (var e in zip.Entries)
+                {
+                    if (string.IsNullOrEmpty(e.Name)) continue;
+                    string dest = Path.GetFullPath(Path.Combine(folder, e.FullName.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue; // フォルダの外には出さない
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    using (var es = e.Open())
+                    using (var ds = File.Create(dest)) es.CopyTo(ds);
+                    File.SetLastWriteTime(dest, e.LastWriteTime.DateTime);
+                }
+            }
+            return folder;
+        }
+
+        // ファイルの頭から length までだけを見せる（終わりの目じるしを ZIP に見せないため）
+        sealed class Part : Stream
+        {
+            readonly Stream s; readonly long len;
+            public Part(Stream s, long len) { this.s = s; this.len = len; }
+            public override bool CanRead => true;
+            public override bool CanSeek => true;
+            public override bool CanWrite => false;
+            public override long Length => len;
+            public override long Position { get => s.Position; set => s.Position = value; }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                long left = len - s.Position;
+                if (left <= 0) return 0;
+                return s.Read(buffer, offset, (int)Math.Min(count, left));
+            }
+            public override long Seek(long offset, SeekOrigin origin) =>
+                s.Seek(origin == SeekOrigin.End ? len + offset : origin == SeekOrigin.Current ? s.Position + offset : offset, SeekOrigin.Begin);
+            public override void Flush() { }
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+    }
+
     // 現地調査写真整理ツール（HTML）を、Edge の部品（WebView2）で表示するだけのアプリ。
     // ツールを「アプリの中だけの https のアドレス」で開くので、共有フォルダ（\\newjec\dfs\…）に
     // 置いたままでも、フォルダを選んで写真を読み書きする機能が使える。
@@ -119,6 +248,14 @@ namespace GenchiPhotoTool
                 if (File.Exists(target)) File.Delete(target);
                 Program.ExtractResource("tool.html", target);
 
+                // 作業パック（前の人が「作業を保存」で作った EXE）なら、写真と作業内容を取り出す
+                long ps = Pack.PayloadStart(Application.ExecutablePath);
+                if (ps > 0)
+                {
+                    Text = Program.Title + "（作業を取り出しています…）";
+                    packFolder = await Task.Run(() => Pack.Extract(Application.ExecutablePath, ps));
+                    Text = Program.Title;
+                }
                 var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.LocalDir, "WebView2"));
                 await web.EnsureCoreWebView2Async(env);
                 CoreWebView2 core = web.CoreWebView2;
@@ -164,16 +301,79 @@ namespace GenchiPhotoTool
         // 選んだ写真と、写真が入っているフォルダを、読み書きできる形でツールに渡す
         // （ブラウザの部品だけでは、選んだ写真がどのフォルダにあるかがわからず、「rename」フォルダを作れないため）
         string lastPhotoDir;
+        string packFolder; // 作業パックから取り出したフォルダ（ツールが開いたら渡す）
+        readonly Dictionary<string, string[]> packJobs = new Dictionary<string, string[]>(); // id → { 保存する EXE、写真を置く作業フォルダ }
         void OnWebMessage(CoreWebView2 core, CoreWebView2WebMessageReceivedEventArgs e)
         {
             if (!IsTool(e.Source)) return;
             string msg;
             try { msg = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
-            var m = Regex.Match(msg ?? "", "\"type\"\\s*:\\s*\"(pickPhotos|pickAny)\".*\"id\"\\s*:\\s*\"([A-Za-z0-9]+)\"");
+            var m = Regex.Match(msg ?? "", "\"type\"\\s*:\\s*\"(pickPhotos|pickAny|packBegin|packBuild|packQuery)\".*\"id\"\\s*:\\s*\"([A-Za-z0-9]+)\"");
             if (!m.Success) return;
             string type = m.Groups[1].Value, id = m.Groups[2].Value;
+            string name = Regex.Match(msg, "\"name\"\\s*:\\s*\"([^\"\\\\]*)\"").Groups[1].Value;
             // ファイルの画面は、イベントの外で出す
-            BeginInvoke((Action)(() => PickPhotos(core, type, id)));
+            if (type == "packBegin") BeginInvoke((Action)(() => PackBegin(core, id, name)));
+            else if (type == "packBuild") BeginInvoke((Action)(async () => await PackBuild(core, id)));
+            else if (type == "packQuery") BeginInvoke((Action)(() => PackOpen(core, id)));
+            else BeginInvoke((Action)(() => PickPhotos(core, type, id)));
+        }
+
+        // 作業パック：保存する EXE の名前と場所を聞き、写真を置く作業フォルダをツールに渡す
+        void PackBegin(CoreWebView2 core, string id, string name)
+        {
+            string head = "{\"type\":\"packBegin\",\"id\":\"" + id + "\"";
+            try
+            {
+                string target;
+                using (var dlg = new SaveFileDialog { Title = "作業を保存（写真と作業内容を 1 つの EXE に入れます）", Filter = "作業パック (*.exe)|*.exe", FileName = name, DefaultExt = "exe", OverwritePrompt = true })
+                {
+                    if (lastPhotoDir != null && Directory.Exists(lastPhotoDir)) dlg.InitialDirectory = Path.GetDirectoryName(lastPhotoDir) ?? lastPhotoDir;
+                    if (dlg.ShowDialog(this) != DialogResult.OK) { core.PostWebMessageAsJson(head + ",\"cancel\":true}"); return; }
+                    target = dlg.FileName;
+                }
+                if (string.Equals(Path.GetFullPath(target), Path.GetFullPath(Application.ExecutablePath), StringComparison.OrdinalIgnoreCase))
+                {
+                    core.PostWebMessageAsJson(head + ",\"error\":" + Json("今開いている EXE と同じ名前には保存できません。別の名前にしてください。") + "}");
+                    return;
+                }
+                // 前に途中でやめた作業フォルダは片付ける
+                string packRoot = Path.Combine(Program.LocalDir, "pack");
+                if (Directory.Exists(packRoot) && packJobs.Count == 0) { try { Directory.Delete(packRoot, true); } catch { /* 使用中なら残す */ } }
+                string work = Path.Combine(packRoot, id);
+                if (Directory.Exists(work)) Directory.Delete(work, true);
+                Directory.CreateDirectory(work);
+                packJobs[id] = new[] { target, work };
+                core.PostWebMessageAsJson(head + ",\"ok\":true,\"path\":" + Json(target) + "}",
+                    new List<object> { core.Environment.CreateWebFileSystemDirectoryHandle(work, CoreWebView2FileSystemHandlePermission.ReadWrite) });
+            }
+            catch (Exception ex) { try { core.PostWebMessageAsJson(head + ",\"error\":" + Json(ex.Message) + "}"); } catch { } }
+        }
+        // 作業パック：ツールが作業フォルダに写真と作業内容を置いたら、EXE を作る
+        async Task PackBuild(CoreWebView2 core, string id)
+        {
+            string head = "{\"type\":\"packBuild\",\"id\":\"" + id + "\"";
+            if (!packJobs.TryGetValue(id, out var job)) { core.PostWebMessageAsJson(head + ",\"error\":" + Json("保存の準備ができていません。") + "}"); return; }
+            packJobs.Remove(id);
+            try
+            {
+                await Task.Run(() => Pack.Build(job[0], job[1]));
+                long size = new FileInfo(job[0]).Length;
+                core.PostWebMessageAsJson(head + ",\"ok\":true,\"path\":" + Json(job[0]) + ",\"size\":" + size + "}");
+            }
+            catch (Exception ex) { core.PostWebMessageAsJson(head + ",\"error\":" + Json(ex.Message) + "}"); }
+            finally { try { Directory.Delete(job[1], true); } catch { /* 消せなくても続ける */ } }
+        }
+        // ツールが開いたら、作業パックから取り出したフォルダを渡す（作業パックでなければ何もしない）
+        void PackOpen(CoreWebView2 core, string id)
+        {
+            string head = "{\"type\":\"packQuery\",\"id\":\"" + id + "\"";
+            if (packFolder == null || !Directory.Exists(packFolder)) { core.PostWebMessageAsJson(head + ",\"none\":true}"); return; }
+            string f = packFolder;
+            packFolder = null; // 渡すのは 1 回だけ（ツールを読み込み直しても、2 回は開かない）
+            lastPhotoDir = f;
+            core.PostWebMessageAsJson(head + ",\"folder\":true,\"path\":" + Json(f) + "}",
+                new List<object> { core.Environment.CreateWebFileSystemDirectoryHandle(f, CoreWebView2FileSystemHandlePermission.ReadWrite) });
         }
 
         // 「フォルダ・写真を選ぶ」（pickAny）のとき、名前の欄にはじめから入れておく文字。

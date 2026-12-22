@@ -14,7 +14,7 @@
     <Prefer32Bit>false</Prefer32Bit>
     <Product>現地調査写真整理ツール</Product>
     <AssemblyTitle>現地調査写真整理ツール</AssemblyTitle>
-    <Version>1.72.0</Version>
+    <Version>1.73.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <WebView2Version>1.0.4314.35</WebView2Version>
   </PropertyGroup>
@@ -22,6 +22,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="$(WebView2Version)" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.IO.Compression" />
   </ItemGroup>
 
   <!-- EXE の中に入れるファイル -->

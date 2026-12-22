@@ -862,7 +862,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.72.0';
+const TOOL_VERSION = '1.73.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -1469,11 +1469,8 @@ let pendingWork = null, workNote = '';
 const WORK_KIND = '現地調査写真整理ツール_作業ファイル';
 const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
 const unb64 = t => { const s = atob(t), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
-async function saveWorkFile() {
-  if (!dir || !photos.length) return setStatus('先に写真を読み込んでください。', 'warn');
-  await saveProject();
-  if (gisSaveTimer) await saveGis();
-  setStatus('作業ファイルを作っています…');
+// 作業ファイルの中身（作業内容・写真の印・重ねた図形・背景図）
+async function workData() {
   // 写真を見分ける印（大きさと日時）。写真の名前が変わっていても、この印で見つける
   const sigs = {};
   for (const p of [...photos, ...removedPhotos]) sigs[p.name] = p.sig;
@@ -1485,6 +1482,15 @@ async function saveWorkFile() {
   const data = { app: '現地調査写真整理ツール', kind: WORK_KIND, version: 1, savedAt: new Date().toISOString(), tool: TOOL_VERSION,
     folder: pickedFiles ? '' : dir.name, filesOnly: !!pickedFiles, count: photos.length, project: snapshot(), sigs,
     gis: { app: '現地調査写真整理ツール', kind: 'gis', version: 1, layers: gisLayers.map(({ id, name, crs, prjCrs, guess, note, style, feats }) => ({ id, name, crs, prjCrs, guess, note, style, feats })) }, bg };
+  return data;
+}
+async function saveWorkFile() {
+  if (!dir || !photos.length) return setStatus('先に写真を読み込んでください。', 'warn');
+  await saveProject();
+  if (gisSaveTimer) await saveGis();
+  if (inApp) return savePackExe(); // アプリ（EXE）では、写真も入れた EXE（作業パック）に保存する
+  setStatus('作業ファイルを作っています…');
+  const data = await workData();
   const name = `写真整理_作業_${stamp()}.json`, blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   if (window.showSaveFilePicker) {
     let h;
@@ -1501,6 +1507,65 @@ async function saveWorkFile() {
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     setStatus(`作業ファイル「${name}」をダウンロードのフォルダに保存しました。`, 'ok');
   }
+}
+// アプリ（EXE）への頼みごと（type と id で返事を待つ）。返事の中身と、いっしょに来たフォルダ・ファイルを返す
+function hostCall(type, extra = {}) {
+  const wv = window.chrome.webview, id = Math.random().toString(36).slice(2);
+  return new Promise(resolve => {
+    const on = e => {
+      const d = e.data;
+      if (!d || d.type !== type || d.id !== id) return;
+      wv.removeEventListener('message', on);
+      resolve({ d, objs: [...(e.additionalObjects || [])] });
+    };
+    wv.addEventListener('message', on);
+    wv.postMessage(JSON.stringify({ type, id, ...extra }));
+  });
+}
+// 作業パック：作業内容と写真を 1 つの EXE に入れて保存する。次の人は、その EXE をダブルクリックするだけで続きから作業できる
+const fmtMB = n => n >= 1024 * 1024 * 1024 ? `${(n / 1024 / 1024 / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1024 / 1024))} MB`;
+async function savePackExe() {
+  const all = [...photos, ...removedPhotos];
+  const r1 = await hostCall('packBegin', { name: `写真整理_作業_${stamp()}.exe` });
+  if (r1.d.cancel) return setStatus('作業の保存をやめました。');
+  if (r1.d.error || !r1.objs[0]) return setStatus('作業を保存できませんでした：' + (r1.d.error || '保存の準備ができませんでした。'), 'err');
+  const work = r1.objs[0];
+  try {
+    const data = await workData();
+    const wf = await (await work.getFileHandle(PACK_JSON, { create: true })).createWritable();
+    await wf.write(JSON.stringify(data));
+    await wf.close();
+    let i = 0, total = 0;
+    for (const p of all) {
+      setStatus(`作業を保存しています… 写真 ${++i} / ${all.length} 枚`);
+      const file = await p.handle.getFile();
+      total += file.size;
+      const w = await (await work.getFileHandle(p.name, { create: true })).createWritable();
+      await w.write(file);
+      await w.close();
+    }
+    setStatus(`作業を保存しています… EXE にまとめています（約 ${fmtMB(total)}）`);
+  } catch (e) {
+    throw e; // 途中の作業フォルダは、次に保存するときにアプリが片付ける
+  }
+  const r2 = await hostCall('packBuild');
+  if (r2.d.error) return setStatus('作業を保存できませんでした：' + r2.d.error, 'err');
+  const nm = String(r2.d.path || '').split(/[\\/]/).pop();
+  setStatus(`作業を「${nm}」（${fmtMB(r2.d.size || 0)}）に保存しました。写真 ${all.length} 枚と作業内容が入っています。次の人は、この EXE をダブルクリックするだけで続きから作業できます。`, 'ok');
+}
+// 作業パック（EXE）から開いたとき：アプリが取り出したフォルダを開き、はじめの 1 回は、入っていた作業内容で開く
+const PACK_JSON = '作業ファイル_引き継ぎ.json';
+async function openPackFolder(h) {
+  let w = null;
+  try { w = JSON.parse(await (await (await h.getFileHandle(PACK_JSON)).getFile()).text()); } catch (e) { w = null; }
+  if (w && w.kind === WORK_KIND) pendingWork = w;
+  await openFolder(h);
+  if (w) { try { await h.removeEntry(PACK_JSON); } catch (e) { /* 消せなくても続ける（次も同じ内容で開くだけ） */ } }
+  if (!w) setStatus(`前に取り出した作業フォルダ「${h.name}」の続きから開きました。`, 'ok');
+}
+// アプリ（EXE）で開いたとき、作業パックから取り出したフォルダがあれば開く（inApp が決まったあとに呼ぶ）
+async function checkPack() {
+  try { const r = await hostCall('packQuery'); if (r.d.folder && r.objs[0]) await openPackFolder(r.objs[0]); } catch (e) { /* 作業パックでなければ何もしない */ }
 }
 async function openWorkFile() {
   let file;
@@ -8851,6 +8916,10 @@ const photoFolders = new WeakMap();
 // アプリ（EXE）の中では、Windows のファイルの画面で写真を選んでもらう。写真と、写真のフォルダを受け取る。
 // type が 'pickAny'（フォルダ・写真を選ぶ）のときは、フォルダを選ぶこともでき、そのときは { folder } を返す
 const inApp = !!(window.chrome && window.chrome.webview);
+if (inApp) {
+  $('workSave').title = '今の作業と写真を、1 つの EXE（作業パック）にまとめて保存します。次の人は、その EXE をダブルクリックするだけで、写真も作業内容もそのまま、続きから作業できます';
+  setTimeout(checkPack, 0);
+}
 function hostPickPhotos(type = 'pickPhotos') {
   const wv = window.chrome && window.chrome.webview;
   if (!wv) return Promise.resolve(undefined); // アプリの外
