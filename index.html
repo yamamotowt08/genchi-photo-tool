@@ -879,7 +879,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.78.0';
+const TOOL_VERSION = '1.79.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -2180,10 +2180,27 @@ const leaderW = () => ({ halo: 3.5 * labelScale(), line: 1.5 * labelScale() });
 // 戻り値は { moved: 動かした数, far: そのうち離して引き出し線でつないだ数, left: まだ重なっている数 }
 // m：地図（上の大きい地図か、分割図の小さい図）、f：字や矢印の大きさの倍率（小さい図のとき）。
 // 結果は Map（写真 → { dx, dy, alen }。dx・dy は大きい地図の px）。写真の場所・向き・手で動かした番号は変えない
+// 方位記号とスケールバー（縮尺）の場所（地図の画面の px の四角）。画面では見えている場所、Word や画像を作るときは図に描く場所
+function overlayRects() {
+  if (!map) return [];
+  if (!rendering && northEl && scaleEl && northEl.isConnected) {
+    const mr = map.getContainer().getBoundingClientRect();
+    return [northEl, scaleEl].map(el => { const r = el.getBoundingClientRect(); return { x0: r.left - mr.left, y0: r.top - mr.top, x1: r.right - mr.left, y1: r.bottom - mr.top }; })
+      .filter(r => r.x1 > r.x0 && r.y1 > r.y0);
+  }
+  const size = map.getSize(), crop = sheetCropBox(), box = crop || { x: 0, y: 0, w: size.x, h: size.y }, bs = { x: box.w, y: box.h }, n = northPx(bs);
+  const out = [{ x0: box.x + n.x - 27, y0: box.y + n.y - 23, x1: box.x + n.x + 27, y1: box.y + n.y + 31 }];
+  if (!crop) { // 分割図（描いた範囲で切り出す図）は、縮尺を図の下に出すので、図の中にはない
+    const sp = scalePx(bs), spec = scaleBarSpec(mppAt(map.getZoom(), map.getCenter().lat));
+    out.push({ x0: box.x + sp.left, y0: box.y + sp.bottom - 62, x1: box.x + sp.left + Math.max(spec.len + 16, 180), y1: box.y + sp.bottom });
+  }
+  return out;
+}
 function computeAvoid(m = map, f = 1) {
   const out = new Map();
   if (!m) return out;
   const as = arrowScale() * f, ls = labelScale() * f, R = 11.5 * ls, r = labelRadius() * f, size = m.getSize(), g = arrowGap();
+  const blocks = m === map ? overlayRects() : [];
   const items = byNumber().filter(p => p.lat != null).map(p => {
     const pt = m.latLngToContainerPoint([p.lat, p.lon]), t = norm360(p.dir) * Math.PI / 180;
     const ux = Math.sin(t), uy = -Math.cos(t);
@@ -2277,6 +2294,11 @@ function computeAvoid(m = map, f = 1) {
       const d2 = segDist(cx, cy, o.seg); if (d2 < R + o.half) c += R + o.half - d2;
     }
     if (cx < R || cy < R || cx > size.x - R || cy > size.y - R) c += 4 * R;
+    // 方位記号とスケールバー（縮尺）の上には置かない（番号が隠れて見えにくくなるため）
+    for (const b of blocks) {
+      const qx = Math.max(b.x0, Math.min(b.x1, cx)), qy = Math.max(b.y0, Math.min(b.y1, cy)), d = Math.hypot(cx - qx, cy - qy);
+      if (d < R + 2) c += (R + 2 - d) * 3;
+    }
     if (Math.hypot(cx - it.x, cy - it.y) > r + 3) {
       const lead = [it.x, it.y, cx, cy];
       for (const o of it.nb) if (o.c) { const d = segDist(o.c[0], o.c[1], lead); if (d < R) c += (R - d) * 0.6; }
