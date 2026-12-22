@@ -386,7 +386,9 @@ if (typeof exports === 'object' && typeof module === 'object') {
   .viewer-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .viewer-head button { padding: 2px 9px; font-size: 13px; }
   .viewer-img { display: flex; align-items: center; justify-content: center; background: #111; min-height: 180px; position: relative; }
-  .vov { position: absolute; pointer-events: none; overflow: hidden; }
+  .vov { position: absolute; pointer-events: none; overflow: visible; }
+  .viewer-img { overflow: hidden; }
+  .vtools .vsep { margin-left: 6px; font-size: 13px; color: var(--muted); }
   .vov.drawing { pointer-events: auto; cursor: crosshair; }
   .vmos { position: absolute; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); background: rgba(255,255,255,.06); outline: 2px dashed #ffd400; pointer-events: auto; }
   .vov.drawing .vmos { pointer-events: none; }
@@ -873,7 +875,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.76.0';
+const TOOL_VERSION = '1.77.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -1109,11 +1111,11 @@ async function loadFolder(handle, opts = {}) {
           handle: entry, name: entry.name, ext: extOf(entry.name),
           date: ex.date || null, mtime: file.lastModified, gps: ex.gps || null, mm: ex.mm || null,
           lat: st.lat ?? ex.gps?.lat ?? null, lon: st.lon ?? ex.gps?.lon ?? null,
-          dir: st.dir ?? ex.gps?.dir ?? 0, label: st.label ?? null, alen: null, showPhoto: !!st.showPhoto, photoOff: st.photoOff ?? null, photoScale: st.photoScale ?? null, mosaic: st.mosaic || [], crop: st.crop ?? null,
+          dir: st.dir ?? ex.gps?.dir ?? 0, label: st.label ?? null, alen: null, showPhoto: !!st.showPhoto, photoOff: st.photoOff ?? null, photoScale: st.photoScale ?? null, mosaic: st.mosaic || [], crop: st.crop ?? null, rot: st.rot || 0, cz: st.cz ?? null, cx: st.cx ?? null, cy: st.cy ?? null,
           use: st.use ?? ((st.inMap ?? true) && (st.inLedger ?? true)), desc: st.desc ?? '', seq: st.seq ?? null,
           rnOn: true, rnCustom: '', thumb: null, sig: `${file.size}-${file.lastModified}`,
         };
-        p.thumb = await makeThumb(file, p.ext);
+        p.thumb = await makeThumb(file, p.ext, p.rot);
         loaded[k] = { p, removed: !!st.removed };
       } finally {
         if (h) heic--;
@@ -1218,13 +1220,21 @@ async function viewableBlob(p) {
   return isHeic(p.ext) ? heicJpeg(f) : f;
 }
 const thumbAR = new Map(); // 小さな写真の URL → 横÷縦（地図に写真を出すときの大きさに使う）
-async function makeThumb(file, ext) {
+// 写真（画像）を rot 度（90 の倍数、右回り）回して、キャンバスに描く
+function rotatedCanvas(src, rot = 0, w = src.width, h = src.height) {
+  const c = document.createElement('canvas'), q = ((rot % 360) + 360) % 360, side = q === 90 || q === 270;
+  c.width = side ? h : w; c.height = side ? w : h;
+  const ctx = c.getContext('2d');
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate(q * Math.PI / 180);
+  ctx.drawImage(src, -w / 2, -h / 2, w, h);
+  return c;
+}
+async function makeThumb(file, ext, rot = 0) {
   if (!canShow(ext)) return null;
   try {
     const bmp = await createImageBitmap(isHeic(ext) ? await heicJpeg(file) : file, { resizeWidth: 360, resizeQuality: 'medium' });
-    const c = document.createElement('canvas');
-    c.width = bmp.width; c.height = bmp.height;
-    c.getContext('2d').drawImage(bmp, 0, 0);
+    const c = rotatedCanvas(bmp, rot);
     bmp.close();
     const url = URL.createObjectURL(await new Promise(r => c.toBlob(r, 'image/jpeg', 0.8)));
     thumbAR.set(url, c.width / c.height);
@@ -1460,7 +1470,7 @@ function snapshot() {
     pick: pickSet ? [...photos, ...removedPhotos].map(p => p.name) : null,
     sigs: pickedFiles ? [...new Set([...(project.sigs || []), ...photos.map(p => p.sig)])] : undefined, // 写真を見分ける印（大きさと日時）
     photos: { ...otherSaved, ...Object.fromEntries([...photos.map(p => [p, false]), ...removedPhotos.map(p => [p, true])].map(([p, removed]) =>
-      [p.name, { lat: p.lat, lon: p.lon, dir: p.dir, label: p.label, alen: p.alen ?? null, showPhoto: !!p.showPhoto, photoOff: p.photoOff || null, photoScale: p.photoScale || null, mosaic: p.mosaic && p.mosaic.length ? p.mosaic : undefined, crop: p.crop ?? undefined, use: p.use, desc: p.desc, seq: p.seq ?? null, ...(removed ? { removed: true } : {}) }])) },
+      [p.name, { lat: p.lat, lon: p.lon, dir: p.dir, label: p.label, alen: p.alen ?? null, showPhoto: !!p.showPhoto, photoOff: p.photoOff || null, photoScale: p.photoScale || null, mosaic: p.mosaic && p.mosaic.length ? p.mosaic : undefined, crop: p.crop ?? undefined, rot: p.rot || undefined, cz: p.cz ?? undefined, cx: p.cx ?? undefined, cy: p.cy ?? undefined, use: p.use, desc: p.desc, seq: p.seq ?? null, ...(removed ? { removed: true } : {}) }])) },
   };
 }
 let saveTimer = null;
@@ -7337,7 +7347,9 @@ async function openViewer(p) {
   box.innerHTML = p.thumb ? `<img src="${p.thumb}" alt="">` : '<p class="muted">読み込み中…</p>';
   viewerOverlay();
   try {
-    const url = URL.createObjectURL(await viewableBlob(p));
+    let blob = await viewableBlob(p);
+    if (p.rot) { const bmp = await createImageBitmap(blob); blob = await canvasBlob(rotatedCanvas(bmp, p.rot), 'image/jpeg', 0.9); bmp.close(); }
+    const url = URL.createObjectURL(blob);
     if (job !== viewerJob) return URL.revokeObjectURL(url);
     viewerUrl = url;
     const img = new Image();
@@ -7353,13 +7365,16 @@ function renderViewerInfo() {
   if (!p) return;
   const d = norm360(p.dir);
   $('viewerTitle').textContent = `${p.use ? titleOf(dispNo(p), p.name, subPre(p)) : '対象外'}　${p.name}`;
-  const nm = (p.mosaic || []).length, img = $('viewerImg').querySelector('img'), cutNote = img && cropNeeded(p, img);
+  const nm = (p.mosaic || []).length, img = $('viewerImg').querySelector('img'), cutNote = img && frameShown(p, img);
   $('viewerInfo').innerHTML = `<div class="sub">撮影 ${fmtDate(p.date)}　・　撮影方向 ${dirName(d)}（${d}°）${p.lat == null ? '　・　位置の記録なし' : ''}</div>` +
     (p.desc ? `<div class="desc"></div>` : '') +
-    `<div class="vtools"><button class="small" id="vMosaic">${mosaicDrawing ? 'モザイクをかけ終わる' : '人などにモザイクをかける'}</button>` +
+    `<div class="vtools"><button class="small" id="vRotL" title="写真を左に 90 度回します">↺ 左に回す</button><button class="small" id="vRotR" title="写真を右に 90 度回します">↻ 右に回す</button>` +
+    `<span class="vsep">写真台帳に使う所：</span><button class="small" id="vZoomIn" title="使う所を拡大します（枠が小さくなります）。枠の上でマウスのホイールを回しても変えられます">＋ 拡大</button><button class="small" id="vZoomOut" title="使う所を縮小します（写真全体まで入れられます。写真の外は白い余白になります）">－ 縮小</button>` +
+    ((p.cz && p.cz !== 1) || p.cx != null || p.cy != null || p.crop != null ? '<button class="small" id="vCropReset" title="使う所を、はじめ（まん中・拡大なし）に戻します">使う所を戻す</button>' : '') +
+    `<button class="small" id="vMosaic">${mosaicDrawing ? 'モザイクをかけ終わる' : '人などにモザイクをかける'}</button>` +
     (nm ? ` <span class="sub">モザイク ${nm} か所</span> <button class="small" id="vMosaicClear">モザイクを全部消す</button>` : '') +
     (mosaicDrawing ? '<div class="sub">写真の上をドラッグして、隠したい所（人の顔など）を四角で囲んでください。写真台帳と位置図の写真にモザイクがかかります。四角の右上の × で消せます。</div>' : '') +
-    (cutNote ? '<div class="sub">写真台帳では、白い枠の中（横長）だけを使います。枠をドラッグすると、切り抜く位置を動かせます。</div>' : '') + '</div>';
+    (cutNote ? `<div class="sub">写真台帳では、白い枠の中だけを使います（拡大 ${Math.round((p.cz || 1) * 100)}%）。枠をドラッグすると位置を、「＋ 拡大」「－ 縮小」や枠の上のホイールで大きさを変えられます。</div>` : '') + '</div>';
   if (p.desc) $('viewerInfo').querySelector('.desc').textContent = p.desc;
   const list = listOrder(), i = list.indexOf(p);
   $('viewerPrev').disabled = i <= 0;
@@ -7388,7 +7403,8 @@ $('viewerFull').onclick = toggleFull;
 $('viewerImg').addEventListener('click', e => { if (e.target.tagName === 'IMG') toggleFull(); });
 /* ----- 写真を大きく見る画面：モザイク（人などを隠す）と、写真台帳で切り抜く位置 ----- */
 let mosaicDrawing = false;
-const cropNeeded = (p, img) => $('docxShape').value === 'land' && img.naturalWidth && Math.abs(img.naturalWidth / img.naturalHeight - LAND) >= 0.01;
+// 使う所の枠を出すか（写真全体をそのまま使うときは出さない）
+const frameShown = (p, img) => { if (!img.naturalWidth) return false; const c = cropWindow(p, img.naturalWidth, img.naturalHeight); return Math.abs(c.x) > 0.002 || Math.abs(c.y) > 0.002 || Math.abs(c.w - 1) > 0.002 || Math.abs(c.h - 1) > 0.002; };
 // 写真の上に重ねる枠（モザイクの四角と、切り抜く枠）。写真の大きさに合わせて置く
 function viewerOverlay() {
   const box = $('viewerImg'), img = box.querySelector('img'), p = viewerPhoto;
@@ -7400,7 +7416,7 @@ function viewerOverlay() {
   ov.classList.toggle('drawing', mosaicDrawing);
   const pc = v => (v * 100).toFixed(3) + '%';
   let html = '';
-  if (cropNeeded(p, img)) { const cb = cropBox(p, img.naturalWidth, img.naturalHeight); html += `<div class="vcrop" style="left:${pc(cb.x)};top:${pc(cb.y)};width:${pc(cb.w)};height:${pc(cb.h)}" title="写真台帳では、この枠の中を使います。ドラッグで切り抜く位置を動かせます"></div>`; }
+  if (frameShown(p, img)) { const cb = cropWindow(p, img.naturalWidth, img.naturalHeight); html += `<div class="vcrop" style="left:${pc(cb.x)};top:${pc(cb.y)};width:${pc(cb.w)};height:${pc(cb.h)}" title="写真台帳では、この枠の中を使います。ドラッグで切り抜く位置を動かせます"></div>`; }
   html += (p.mosaic || []).map((r, i) => `<div class="vmos" data-i="${i}" style="left:${pc(r[0])};top:${pc(r[1])};width:${pc(r[2])};height:${pc(r[3])}"><button class="vmos-del" title="このモザイクを消す">×</button></div>`).join('');
   ov.innerHTML = html;
 }
@@ -7410,8 +7426,27 @@ $('viewerInfo').addEventListener('click', e => {
   const p = viewerPhoto;
   if (!p) return;
   if (e.target.id === 'vMosaic') { mosaicDrawing = !mosaicDrawing; renderViewerInfo(); viewerOverlay(); }
+  const img = $('viewerImg').querySelector('img'), W = img && img.naturalWidth, H = img && img.naturalHeight;
+  if (e.target.id === 'vRotL') rotatePhoto(p, -90);
+  if (e.target.id === 'vRotR') rotatePhoto(p, 90);
+  if ((e.target.id === 'vZoomIn' || e.target.id === 'vZoomOut') && W) zoomCrop(p, e.target.id === 'vZoomIn' ? 1.15 : 1 / 1.15, W, H);
+  if (e.target.id === 'vCropReset') { p.cz = p.cx = p.cy = p.crop = null; scheduleSave(); renderViewerInfo(); viewerOverlay(); }
   if (e.target.id === 'vMosaicClear' && confirm(`この写真のモザイク ${(p.mosaic || []).length} か所を全部消します。よろしいですか？（Ctrl+Z で戻せます）`)) { p.mosaic = []; scheduleSave(); renderViewerInfo(); viewerOverlay(); }
 });
+// 使う所を拡大・縮小する（k 倍）。拡大は 4 倍まで、縮小は写真全体が入るまで
+function zoomCrop(p, k, W, H) {
+  const c0 = cropWindow(p, W, H);
+  p.cz = Math.max(zoomMin(W, H), Math.min(4, (p.cz || 1) * k));
+  if (Math.abs(p.cz - 1) < 0.01) p.cz = null;
+  if (p.cx == null && p.cy == null) { p.cx = c0.x + c0.w / 2; p.cy = c0.y + c0.h / 2; p.crop = null; } // まん中はそのまま
+  scheduleSave(); renderViewerInfo(); viewerOverlay();
+}
+$('viewerImg').addEventListener('wheel', e => {
+  const p = viewerPhoto, img = $('viewerImg').querySelector('img');
+  if (!p || !img || !e.target.closest('.vcrop')) return;
+  e.preventDefault();
+  zoomCrop(p, e.deltaY < 0 ? 1.08 : 1 / 1.08, img.naturalWidth, img.naturalHeight);
+}, { passive: false });
 $('viewerImg').addEventListener('mousedown', e => {
   const p = viewerPhoto, ov = $('viewerImg').querySelector('.vov');
   if (!p || !ov || e.button) return;
@@ -7440,13 +7475,14 @@ $('viewerImg').addEventListener('mousedown', e => {
   const fr = e.target.closest('.vcrop');
   if (fr) {
     e.preventDefault();
-    const img = $('viewerImg').querySelector('img'), cb = cropBox(p, img.naturalWidth, img.naturalHeight), vert = cb.h < 1;
-    const span = vert ? 1 - cb.h : 1 - cb.w, start = vert ? cb.y : cb.x, p0 = vert ? fy(e) : fx(e);
+    const img = $('viewerImg').querySelector('img'), W = img.naturalWidth, H = img.naturalHeight, cb = cropWindow(p, W, H);
+    const cx0 = cb.x + cb.w / 2, cy0 = cb.y + cb.h / 2, R2 = ov.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
     let moved = false;
     const move = ev => {
-      const d = (vert ? fy(ev) : fx(ev)) - p0;
-      if (Math.abs(d) > 0.005) moved = true;
-      p.crop = span > 0 ? Math.max(0, Math.min(1, (start + d) / span)) : 0.5;
+      const dx = (ev.clientX - x0) / R2.width, dy = (ev.clientY - y0) / R2.height;
+      if (Math.abs(dx) + Math.abs(dy) > 0.005) moved = true;
+      p.cx = cx0 + dx; p.cy = cy0 + dy; p.crop = null;
+      const c = cropWindow(p, W, H); p.cx = c.x + c.w / 2; p.cy = c.y + c.h / 2; // 動かせる所までにする
       viewerOverlay();
     };
     const up = () => {
@@ -7495,7 +7531,7 @@ function docState() {
   if (m) { const { center, zoom, bg, ...rest } = m; mapPart = rest; }
   return {
     photos: [...photos.map(p => [p, false]), ...removedPhotos.map(p => [p, true])]
-      .map(([p, removed]) => [p.name, p.lat, p.lon, p.dir, p.label ? [p.label.dx, p.label.dy] : null, p.use, p.desc, p.seq ?? null, removed, p.alen ?? null, !!p.showPhoto, p.photoOff ? [p.photoOff.dx, p.photoOff.dy] : null, p.photoScale || null, p.mosaic && p.mosaic.length ? p.mosaic.map(r => r.slice()) : null, p.crop ?? null]),
+      .map(([p, removed]) => [p.name, p.lat, p.lon, p.dir, p.label ? [p.label.dx, p.label.dy] : null, p.use, p.desc, p.seq ?? null, removed, p.alen ?? null, !!p.showPhoto, p.photoOff ? [p.photoOff.dx, p.photoOff.dy] : null, p.photoScale || null, p.mosaic && p.mosaic.length ? p.mosaic.map(r => r.slice()) : null, p.crop ?? null, p.rot || 0, [p.cz ?? null, p.cx ?? null, p.cy ?? null]]),
     map: mapPart,
     gis: gisLayers.map(Lr => { gisKeep.set(Lr.id, Lr); return { id: Lr.id, style: Lr.style, crs: Lr.crs, guess: !!Lr.guess, note: Lr.note || '' }; }),
     bg: bgDoc && bgState ? { doc: bgDoc._hid || (bgDoc._hid = ++bgDocSeq), st: bgState } : null,
@@ -7549,11 +7585,13 @@ function applyDocState(st) {
   try {
     // 写真
     const all = [...photos, ...removedPhotos], byName = new Map(all.map(p => [p.name, p])), out = new Set();
-    for (const [name, lat, lon, d, label, use, desc, seq, removed, alen, showPhoto, photoOff, photoScale, mosaic, crop] of st.photos) {
+    for (const [name, lat, lon, d, label, use, desc, seq, removed, alen, showPhoto, photoOff, photoScale, mosaic, crop, rot, cw] of st.photos) {
       const p = byName.get(name);
       if (!p) continue;
       Object.assign(p, { lat, lon, dir: d, label: label ? { dx: label[0], dy: label[1] } : null, alen: alen ?? null, use, desc, seq,
-        showPhoto: !!showPhoto, photoOff: photoOff ? { dx: photoOff[0], dy: photoOff[1] } : null, photoScale: photoScale || null, mosaic: mosaic ? mosaic.map(r => r.slice()) : [], crop: crop ?? null });
+        showPhoto: !!showPhoto, photoOff: photoOff ? { dx: photoOff[0], dy: photoOff[1] } : null, photoScale: photoScale || null, mosaic: mosaic ? mosaic.map(r => r.slice()) : [], crop: crop ?? null,
+        cz: cw ? cw[0] : null, cx: cw ? cw[1] : null, cy: cw ? cw[2] : null });
+      if ((p.rot || 0) !== (rot || 0)) { p.rot = rot || 0; refreshThumb(p); } // 回した向きが変わったら、小さな画像も作り直す
       if (removed) out.add(p);
     }
     photos = all.filter(p => !out.has(p));
@@ -7701,15 +7739,43 @@ $('ledgerList').addEventListener('change', e => {
 });
 
 // Word に入れる写真を、向きを直して適度な大きさの JPEG にする
-// 写真台帳に入れる写真の範囲（写真の大きさに対する割合）。「横長にそろえる」ときは、4:3 の横長に切り抜く
-// （縦長や細長い写真は、p.crop の位置（0＝上・左、1＝下・右、ふつうはまん中）で切り抜く）
+// 写真台帳に使う所（回したあとの写真の大きさに対する割合。写真の外にはみ出すこともある＝白い余白）。
+// 「横長にそろえる」ときは 4:3、「撮ったまま」のときは写真と同じ形の枠。p.cz は拡大の倍率（1＝枠が写真いっぱい、
+// 1 より小さい＝縮小して写真の外まで入れる）、p.cx・p.cy は枠のまん中（ふつうは写真のまん中）
 const LAND = 4 / 3;
-function cropBox(p, W, H) {
-  if ($('docxShape').value !== 'land' || !W || !H || Math.abs(W / H - LAND) < 0.01) return { x: 0, y: 0, w: 1, h: 1 };
-  const t = p.crop ?? 0.5;
-  if (W / H < LAND) { const h = W / LAND / H; return { x: 0, y: (1 - h) * t, w: 1, h }; }
-  const w = H * LAND / W;
-  return { x: (1 - w) * t, y: 0, w, h: 1 };
+function cropBase(W, H) {
+  const A = $('docxShape').value === 'land' ? LAND : W / H;
+  return W / H < A ? { fw: W, fh: W / A } : { fw: H * A, fh: H };
+}
+const zoomMin = (W, H) => { const b = cropBase(W, H); return Math.min(1, b.fw / W, b.fh / H); }; // 写真全体が入るまで縮小できる
+function cropWindow(p, W, H) {
+  if (!W || !H) return { x: 0, y: 0, w: 1, h: 1 };
+  const b = cropBase(W, H), z = Math.max(zoomMin(W, H), Math.min(4, p.cz || 1)), fw = b.fw / z, fh = b.fh / z;
+  let cx = (p.cx ?? 0.5) * W, cy = (p.cy ?? 0.5) * H;
+  if (p.cx == null && p.cy == null && p.crop != null) { // 前の版の「切り抜く位置」
+    if (fh < H) cy = fh / 2 + p.crop * (H - fh); else cx = fw / 2 + p.crop * (W - fw);
+  }
+  // 枠が写真より小さいときは写真の中に、大きいときは写真が枠の中に入るようにする
+  const clamp = (c, f, L) => f <= L ? Math.max(f / 2, Math.min(L - f / 2, c)) : Math.max(L - f / 2, Math.min(f / 2, c));
+  cx = clamp(cx, fw, W); cy = clamp(cy, fh, H);
+  return { x: (cx - fw / 2) / W, y: (cy - fh / 2) / H, w: fw / W, h: fh / H };
+}
+// 写真を回したとき：小さな画像を作り直し、画面の写真を描き直す
+async function refreshThumb(p) {
+  try { const old = p.thumb; p.thumb = await makeThumb(await p.handle.getFile(), p.ext, p.rot || 0); if (old) URL.revokeObjectURL(old); } catch (e) { /* そのまま */ }
+  renderMapList(); refreshMarker(p); renderLedger(); scheduleGallery();
+}
+// 回す（右回り 90 度ずつ）。モザイクの四角と、使う所のまん中も一緒に回す
+function rotatePhoto(p, deg) {
+  const turns = ((deg / 90) % 4 + 4) % 4;
+  for (let k = 0; k < turns; k++) {
+    p.mosaic = (p.mosaic || []).map(([x, y, w, h]) => [1 - (y + h), x, h, w]);
+    if (p.cx != null || p.cy != null) { const cx = p.cx ?? 0.5, cy = p.cy ?? 0.5; p.cx = 1 - cy; p.cy = cx; }
+  }
+  p.crop = null;
+  p.rot = (((p.rot || 0) + deg) % 360 + 360) % 360;
+  scheduleSave();
+  refreshThumb(p).then(() => { if (viewerPhoto === p) { viewerPhoto = null; openViewer(p); } });
 }
 // モザイク：キャンバスの (x, y, w, h) の所を、粗い四角にする
 function pixelate(ctx, x, y, w, h) {
@@ -7741,12 +7807,14 @@ async function outputThumb(p) {
 async function photoJpeg(p) {
   try {
     const bmp = await createImageBitmap(await viewableBlob(p));
-    const W = bmp.width, H = bmp.height, cb = cropBox(p, W, H), sw = W * cb.w, sh = H * cb.h;
+    const src = p.rot ? rotatedCanvas(bmp, p.rot) : bmp; // 回した写真
+    const W = src.width, H = src.height, cb = cropWindow(p, W, H), sw = W * cb.w, sh = H * cb.h;
     const r = Math.min(1, 1600 / Math.max(sw, sh));
     const c = document.createElement('canvas');
     c.width = Math.round(sw * r); c.height = Math.round(sh * r);
     const ctx = c.getContext('2d');
-    ctx.drawImage(bmp, W * cb.x, H * cb.y, sw, sh, 0, 0, c.width, c.height);
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); // 縮小して写真の外まで入れたときの余白
+    ctx.drawImage(src, -cb.x * W * r, -cb.y * H * r, W * r, H * r);
     bmp.close();
     // モザイク（写真全体に対する割合で覚えているので、切り抜いた所に合わせる）
     for (const [x, y, w, h] of p.mosaic || []) pixelate(ctx, (x - cb.x) * W * r, (y - cb.y) * H * r, w * W * r, h * H * r);
