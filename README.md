@@ -66,7 +66,7 @@
 
 [リリースのページ](https://github.com/yamamotowt08/genchi-photo-tool/releases/latest)から、次のファイルをダウンロードします。
 
-- `GenchiPhotoTool.zip`：展開すると、アプリ `現地写真整理ツール.exe`、HTML 版 `現地写真整理ツール.html`、操作マニュアル `現地写真整理ツール_操作マニュアル.docx` が出てきます。
+- `GenchiPhotoTool.zip`：展開すると、アプリ `現地写真整理ツール.exe`、HTML 版 `現地写真整理ツール.html`、はじめてガイド `現地写真整理ツール_はじめてガイド.docx`（初めて使う人と、ほかの人から作業を引き継ぐ人向け。保存と引き継ぎのしかた）、操作マニュアル `現地写真整理ツール_操作マニュアル.docx` が出てきます。
   （GitHub には日本語のファイル名を置けないため、ZIP の名前だけ英数字です。中の日本語の名前は、日本語の Windows で文字化けしないように入れてあります）
 
 発行元の証明（電子署名）がないアプリなので、ダウンロードや初めての起動のときに、Windows やブラウザが確認の画面を出すことがあります。
@@ -103,7 +103,7 @@
 ### 作り直し方（開発用）
 
 - ツール本体の元のファイルは `src/現地調査写真整理ツール.html`、アプリのソースは `app/` にあります。
-- `python3 build_app.py --manual 操作マニュアル.docx` で、`dist/` に `現地写真整理ツール.exe`、マニュアル、それらを入れた `GenchiPhotoTool.zip` ができます（.NET 8 SDK が必要）。
+- `python3 build_app.py --guide はじめてガイド.docx --manual 操作マニュアル.docx` で、`dist/` に `現地写真整理ツール.exe`、ガイド、マニュアル、それらを入れた `GenchiPhotoTool.zip` ができます（.NET 8 SDK が必要）。
   ツール本体は、`vendor/` の部品を取り込んだうえで EXE の中に入ります。
 
 ## データの扱い
