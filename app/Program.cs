@@ -314,7 +314,7 @@ namespace GenchiPhotoTool
             string head = "{\"type\":\"pickFolder\",\"id\":\"" + id + "\"";
             try
             {
-                using (var dlg = new FolderBrowserDialog { Description = "写真と作業内容を置くフォルダを選んでください（共有フォルダに置くと、ほかの人もこのフォルダを開いて続きから作業できます）", ShowNewFolderButton = true })
+                using (var dlg = new FolderBrowserDialog { Description = "新しいフォルダを作る場所を選んでください（共有フォルダなど。ほかの人もそのフォルダを開いて続きから作業できます）", ShowNewFolderButton = true })
                 {
                     if (lastPhotoDir != null && Directory.Exists(lastPhotoDir)) dlg.SelectedPath = lastPhotoDir;
                     if (dlg.ShowDialog(this) != DialogResult.OK) { core.PostWebMessageAsJson(head + ",\"cancel\":true}"); return; }

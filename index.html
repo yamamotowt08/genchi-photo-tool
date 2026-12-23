@@ -131,6 +131,17 @@ if (typeof exports === 'object' && typeof module === 'object') {
   button { font: inherit; padding: 8px 16px; border-radius: 6px; border: 1px solid var(--line);
     background: var(--panel); color: var(--text); cursor: pointer; }
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 700; }
+  #saveDlg { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); padding: 18px 22px; width: min(560px, calc(100vw - 32px)); box-sizing: border-box; }
+  #saveDlg::backdrop { background: rgba(0, 0, 0, .35); }
+  #saveDlg h3 { margin: 0 0 10px; }
+  #saveDlg p { margin: 0 0 10px; line-height: 1.6; }
+  #saveDlg .sd-row { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; flex-wrap: wrap; }
+  #saveDlg .sd-row > span:first-child { width: 7.5em; font-weight: 600; }
+  #saveDlg #sdName { flex: 1; min-width: 12em; }
+  #saveDlg .sd-path { word-break: break-all; font-size: 13px; }
+  #saveDlg .ok-note { background: var(--accent-soft); border-radius: 6px; padding: 8px 10px; }
+  #saveDlg .sd-err { color: #b91c1c; font-weight: 600; }
+  #saveDlg .sd-btns { margin-top: 14px; }
   button.small { padding: 3px 10px; font-size: 13px; }
   button:disabled { opacity: .45; cursor: not-allowed; }
   .row-btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -158,6 +169,8 @@ if (typeof exports === 'object' && typeof module === 'object') {
   .env-box.warn { border-color: var(--warn); }
   .env-box .env-title { margin: 0 0 6px; font-weight: 700; color: var(--err); }
   .env-box.warn .env-title { color: var(--warn); }
+  .env-box.ok { border-color: var(--accent); }
+  .env-box.ok .env-title { color: var(--accent); }
   .env-box ul { margin: 6px 0; padding-left: 1.4em; }
   .env-box p { margin: 6px 0 0; }
 
@@ -529,6 +542,16 @@ if (typeof exports === 'object' && typeof module === 'object') {
 </style>
 </head>
 <body>
+<dialog id="saveDlg">
+  <h3>作業を保存</h3>
+  <p id="sdNow" class="ok-note hidden"></p>
+  <p>フォルダを作って、写真と作業内容を入れます。次の人は、ツールでそのフォルダを開くだけで続きから作業できます。<br><span class="muted">たとえば：共有フォルダの「○○川」の中に「現地踏査_20261223」を作る</span></p>
+  <label class="sd-row"><span>フォルダの名前</span><input type="text" id="sdName"></label>
+  <div class="sd-row"><span>作る場所</span><button type="button" id="sdWhere">場所を選ぶ…</button> <span id="sdWhereName" class="muted">まだ選んでいません</span></div>
+  <p class="sd-path muted" id="sdPath"></p>
+  <p class="sd-err hidden" id="sdErr"></p>
+  <div class="sd-btns"><button type="button" class="primary" id="sdOk" disabled>フォルダを作って保存</button> <button type="button" id="sdCancel">やめる</button></div>
+</dialog>
 <div id="sgViewer" class="hidden">
   <div class="sgv-top"><span id="sgvTitle"></span><button type="button" id="sgvClose">× とじる</button></div>
   <div class="sgv-img"><button type="button" class="sgv-nav" id="sgvPrev">‹</button><img id="sgvImg" alt=""><button type="button" class="sgv-nav" id="sgvNext">›</button></div>
@@ -540,7 +563,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
     <h1>現地調査写真整理ツール <span id="toolVer" class="sub"></span></h1>
     <button class="primary" id="pick">フォルダを選ぶ</button>
     <button id="pickFiles" title="使う写真を 1 枚ずつ選びます（Ctrl キーを押しながらクリックすると何枚でも選べます）。フォルダを選ぶ必要はありません">写真を選ぶ</button>
-    <button id="workSave" disabled title="今の作業を、写真のフォルダに保存します（ふだんも自動で保存されます）。写真のフォルダを共有フォルダに置いておけば、閉じてしまっても、ほかの人のパソコンでも、ツールでそのフォルダを開くだけで続きから作業できます。「写真を選ぶ」で作業しているときは、フォルダを選ぶと、写真と作業内容をそのフォルダに写して、そのフォルダで続けます">作業を保存</button>
+    <button id="workSave" disabled title="今の作業を保存します（ふだんも自動で保存されます）。フォルダの名前と作る場所（共有フォルダなど）を決めると、ツールがフォルダを作って、写真と作業内容を入れます。次の人は、ツールでそのフォルダを開くだけで続きから作業できます">作業を保存</button>
     <span class="folder muted"><span id="folderName">フォルダか写真を選んでください</span>
       <span id="pickTools" class="hidden"><button class="small" id="pickAdd">写真を追加</button> <button class="small" id="pickAll">フォルダの写真をすべて使う</button></span>
       <button class="small hidden" id="restoreRemoved">外した写真を戻す</button></span>
@@ -889,7 +912,7 @@ if (typeof exports === 'object' && typeof module === 'object') {
 <script>
 document.getElementById('bootFail').remove();
 // ツールの版（アプリ・公開ページにするときに、build_standalone.py が書き込む）。どの版を使っているか確かめられるように出す
-const TOOL_VERSION = '1.81.1';
+const TOOL_VERSION = '1.82.0';
 if (!TOOL_VERSION.startsWith('__')) document.getElementById('toolVer').textContent = '版 ' + TOOL_VERSION;
 const IMG_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp'];
 const SHOWABLE = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
@@ -1508,30 +1531,71 @@ async function saveWorkFile() {
   if (!dir || !photos.length) return setStatus('先に写真を読み込んでください。', 'warn');
   await saveProject();
   if (gisSaveTimer) await saveGis();
-  // フォルダで作業しているとき：作業内容はフォルダの中（写真整理データ.json）に保存される。そのフォルダを開けば、誰でも続きから作業できる
-  if (!pickedFiles) {
-    await touchLock();
-    const d = new Date();
-    return setStatus(`フォルダ「${dir.name}」に作業を保存しました（${d.getHours()}:${pad(d.getMinutes(), 2)}）。このフォルダを共有フォルダに置いておけば、次の人はツールでこのフォルダを開くだけで、続きから作業できます。`, 'ok');
-  }
-  // 写真を選んで作業しているとき：フォルダ（共有フォルダなど）を選んでもらい、写真と作業内容を写して、そのフォルダで続ける
-  return moveWorkToFolder();
+  const d = new Date(), ymd = `${d.getFullYear()}${pad(d.getMonth() + 1, 2)}${pad(d.getDate(), 2)}`;
+  // フォルダで作業しているとき：作業内容はもうフォルダの中（写真整理データ.json）に保存してある
+  if (!pickedFiles) await touchLock();
+  $('sdNow').classList.toggle('hidden', !!pickedFiles);
+  if (!pickedFiles) $('sdNow').textContent = `今のフォルダ「${dir.name}」に保存しました（${d.getHours()}:${pad(d.getMinutes(), 2)}）。このフォルダのままでよければ「閉じる」を押してください。別の場所（共有フォルダなど）に新しいフォルダを作って写すときは、下で名前と場所を決めてください。`;
+  $('sdCancel').textContent = pickedFiles ? 'やめる' : '閉じる';
+  $('sdName').value = pickedFiles ? `${($('rnBase').value || '').trim() || '現地写真'}_${ymd}` : dir.name;
+  sdShow();
+  $('saveDlg').showModal();
+  $('sdName').focus();
+  $('sdName').select();
 }
-// 写真だけで作業しているときの作業を、選んだフォルダ（共有フォルダなど）に写し、これからはそのフォルダで作業する
-async function moveWorkToFolder() {
-  let target;
-  if (inApp) {
-    const r = await hostCall('pickFolder');
-    if (r.d.cancel) return setStatus('作業の保存をやめました。');
-    if (r.d.error || !r.objs[0]) return setStatus('フォルダを選べませんでした：' + (r.d.error || ''), 'err');
-    target = r.objs[0];
-  } else {
-    try { target = await window.showDirectoryPicker({ mode: 'readwrite', id: 'workfolder' }); }
-    catch (e) { if (e.name !== 'AbortError') explainPickError(e); return setStatus('作業の保存をやめました。'); }
+// フォルダを作る場所（親のフォルダ）。前に選んだ場所を覚えておく
+let sdParent = null, sdParentPath = '';
+const badName = n => !n ? 'フォルダの名前を入れてください。' : /[\\/:*?"<>|]/.test(n) ? 'フォルダの名前に \\ / : * ? " < > | は使えません。' : /[. ]$/.test(n) ? 'フォルダの名前の最後に「.」や空白は使えません。' : '';
+function sdShow(err) {
+  const name = $('sdName').value.trim(), bad = badName(name);
+  $('sdWhereName').textContent = sdParent ? (sdParentPath || `「${sdParent.name}」`) : 'まだ選んでいません';
+  $('sdPath').textContent = sdParent && !bad ? `できるフォルダ：${sdParentPath || sdParent.name}\\${name}` : '';
+  const msg = err || (name ? bad : '');
+  $('sdErr').textContent = msg;
+  $('sdErr').classList.toggle('hidden', !msg);
+  $('sdOk').disabled = !sdParent || !!bad;
+}
+$('sdName').oninput = () => sdShow();
+$('sdName').onkeydown = e => { if (e.key === 'Enter' && !$('sdOk').disabled) { e.preventDefault(); $('sdOk').click(); } };
+$('sdCancel').onclick = () => { $('saveDlg').close(); if (pickedFiles) setStatus('作業の保存をやめました。'); };
+$('sdWhere').onclick = async () => {
+  try {
+    if (inApp) {
+      const r = await hostCall('pickFolder');
+      if (r.d.cancel) return;
+      if (r.d.error || !r.objs[0]) return sdShow('場所を選べませんでした：' + (r.d.error || ''));
+      sdParent = r.objs[0]; sdParentPath = r.d.path || '';
+    } else {
+      sdParent = await window.showDirectoryPicker({ mode: 'readwrite', id: 'workfolder' }); sdParentPath = '';
+    }
+    sdShow();
+  } catch (e) { if (e.name !== 'AbortError') sdShow('場所を選べませんでした：' + (e.message || e)); }
+};
+$('sdOk').onclick = async () => {
+  const name = $('sdName').value.trim();
+  if (badName(name) || !sdParent) return sdShow();
+  $('sdOk').disabled = true;
+  try {
+    let target = null;
+    try { target = await sdParent.getDirectoryHandle(name); } catch (e) { target = null; }
+    if (target && await target.isSameEntry(dir)) { $('saveDlg').close(); return setStatus(`フォルダ「${dir.name}」に作業を保存しました。`, 'ok'); }
+    if (target) {
+      let has = false, any = false;
+      for await (const e of target.values()) { any = true; if (e.name === DATA_FILE) has = true; }
+      if (has && !confirm(`「${name}」というフォルダはもうあり、前の作業内容が入っています。今の作業内容で置き換えます。よろしいですか？`)) return sdShow();
+      if (!has && any && !confirm(`「${name}」というフォルダはもうあります。その中に写真と作業内容を入れます。よろしいですか？`)) return sdShow();
+    }
+    target = await sdParent.getDirectoryHandle(name, { create: true });
+    $('saveDlg').close();
+    await moveWorkToFolder(target);
+  } catch (e) {
+    if ($('saveDlg').open) sdShow('フォルダを作れませんでした：' + (e.message || e));
+    else setStatus('写真と作業内容を写せませんでした：' + (e.message || e), 'err');
   }
-  let has = false;
-  try { await target.getFileHandle(DATA_FILE); has = true; } catch (e) { /* なし */ }
-  if (has && !confirm(`フォルダ「${target.name}」には、前の作業内容があります。今の作業内容で置き換えます。よろしいですか？`)) return setStatus('作業の保存をやめました。');
+};
+// 今の作業（写真と作業内容）を、作ったフォルダ（共有フォルダなど）に写し、これからはそのフォルダで作業する
+async function moveWorkToFolder(target) {
+  const from = dir, wasFolder = !pickedFiles;
   const all = [...photos, ...removedPhotos];
   let i = 0;
   for (const p of all) {
@@ -1549,9 +1613,15 @@ async function moveWorkToFolder() {
   const put = async (name, data) => { const w = await (await target.getFileHandle(name, { create: true })).createWritable(); await w.write(data); await w.close(); };
   await put(DATA_FILE, JSON.stringify(snap, null, 1));
   await put(GIS_FILE, JSON.stringify({ app: '現地調査写真整理ツール', kind: 'gis', version: 1, layers: gisLayers.map(({ id, name, crs, prjCrs, guess, note, style, feats }) => ({ id, name, crs, prjCrs, guess, note, style, feats })) }));
-  for await (const e of dir.values()) if (e.kind === 'file' && isBgFile(e.name)) await put(e.name, await e.getFile());
+  for await (const e of from.values()) if (e.kind === 'file' && isBgFile(e.name)) await put(e.name, await e.getFile());
+  if (wasFolder) { clearInterval(lockTimer); try { await from.removeEntry(LOCK_FILE); } catch (e) { /* なくてもよい */ } }
   await loadFolder(target, { files: null });
-  setStatus(`写真 ${all.length} 枚と作業内容を、フォルダ「${target.name}」に写しました。これからはこのフォルダで作業します（自動で保存されます）。次の人は、ツールでこのフォルダを開くだけで、続きから作業できます。`, 'ok');
+  const where = `${sdParentPath || (sdParent ? sdParent.name : '')}\\${target.name}`;
+  setStatus(`フォルダ「${target.name}」に作業を保存しました。`, 'ok');
+  showEnv(`フォルダ「${esc(target.name)}」を作って、写真 ${all.length} 枚と作業内容を入れました。`,
+    [`場所：${esc(where)}`, 'これからはこのフォルダで作業します（自動で保存されます）。' + (wasFolder ? `元のフォルダ「${esc(from.name)}」もそのまま残っています。` : '')],
+    ['次の人には、このフォルダの場所を伝えてください。ツールでこのフォルダを開くだけで、続きから作業できます。<br><button id="movedOk">わかりました</button>'], 'ok');
+  $('movedOk').onclick = hideEnv;
 }
 /* ----- 共有フォルダで作業するとき：ほかの人が同じフォルダで作業中なら知らせる（同時に作業すると、あとから保存したほうで上書きされるため） ----- */
 const LOCK_FILE = '写真整理データ_使用中.json', sessionId = Math.random().toString(36).slice(2), LOCK_MS = 3 * 60 * 1000;
@@ -9405,7 +9475,7 @@ const urlTip = (onPublicUrl ? '' : `Google Chrome か Microsoft Edge で、次�
 const copyTip = 'この HTML ファイルを、デスクトップなどパソコン本体のフォルダに保存（コピー）してから、右クリック →「プログラムから開く」→ Chrome か Edge で開いてください。';
 function showEnv(title, items, tips, kind) {
   const box = $('envWarn');
-  box.className = 'env-box' + (kind === 'warn' ? ' warn' : '');
+  box.className = 'env-box' + (kind === 'warn' ? ' warn' : kind === 'ok' ? ' ok' : '');
   box.innerHTML = `<p class="env-title">${title}</p>` +
     (items.length ? `<ul>${items.map(t => `<li>${t}</li>`).join('')}</ul>` : '') +
     tips.filter(Boolean).map(t => `<p>${t}</p>`).join('');
